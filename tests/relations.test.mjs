@@ -61,7 +61,8 @@ test('one lazy group for all source types, paged projection and typed navigation
   } } });
   await click('下一页');
   assert.equal(calls[1].body.select.related.offset, 5);
-  assert.match(group.textContent, /共 6 条 · 第 2 页/);
+  assert.match(group.textContent, /共 6 条/);
+  assert.match(group.textContent, /第 2 页/);
   const [link] = find('a');
   assert.equal(link.id, '6');
   assert.equal(link.key, '<Asset.owner[Asset]');

@@ -32,11 +32,12 @@ import { recordCard, groupCard, recordHeader } from './cards.js';
 
 async function readObject(ctx) {
   const { api, signal, route, model, views, detail } = ctx;
-  const [item] = await api('get', [route.id], signal);
+  // Use a complete record already shown in this feed, never a projection.
+  // The object travels only with this click, not in history or the URL.
+  const item = ctx.row ?? (await api('get', [route.id], signal))[0];
   if (signal.aborted) return;
   if (!item || String(item.id) !== route.id || !model.classes.some(c => c.name === item.type && !c.abstract))
     throw Error('没有找到这条记录。');
-  ctx.heading(item.type);
   const article = views.resolve(item.type, model).detail(item, {}, ctx);
   article.dataset.id = route.id;
   detail.replaceChildren(article);
@@ -84,6 +85,8 @@ export function createExplorer(options = {}) {
     down: 'M12 5v14m-6-6 6 6 6-6',
     plus: 'M5 12h14M12 5v14',
     arrow: 'm9 6 6 6-6 6',
+    back:'M15 5l-7 7 7 7',
+    more:'M5 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2M12 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2M19 11a1 1 0 1 0 0 2 1 1 0 1 0 0-2',
     close: 'm6 6 12 12M18 6 6 18',
     menu: 'M3 5h18M3 12h18M3 19h18',
     refresh: 'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
@@ -114,7 +117,8 @@ export function createExplorer(options = {}) {
   }
   const panels = ['type', 'filter', 'group', 'sort', 'select'];
   for (const id of [...panels, 'menu', 'refresh', 'close-menu'])
-    $(id).append(icon(id === 'close-menu' ? 'close' : id === 'type' ? 'arrow' : ['group','filter'].includes(id) ? 'plus' : id));
+    $(id).append(icon(id === 'close-menu' ? 'back' : id === 'type' ? 'arrow' : ['group','filter'].includes(id) ? 'plus' : id));
+  $('more-actions').append(icon('more'));
   $('sort-add').prepend(icon('plus'));
   for (const [id,name] of Object.entries({ grid:'grid', list:'list', table:'table', theme:'theme', 'search-go':'search',
     'clear-search':'close', 'prev-item':'arrow', 'next-item':'arrow', 'to-top':'up' }))
@@ -152,7 +156,6 @@ export function createExplorer(options = {}) {
       document.title = `${brand} · 浏览`;
       for (const id of [
         'detail',
-        'reader-context',
         'detail-notice',
         'notice-bar',
         'result',
@@ -269,7 +272,36 @@ export function createExplorer(options = {}) {
   }
   $('retry').onclick = () => location.reload();
   const narrow = matchMedia('(max-width: 860px)');
+  $('menu').setAttribute('aria-expanded',String(!narrow.matches));
+  // Reuse the same controls on both layouts. Compact screens have only
+  // one foreground pane and one dismissible layer at a time.
+  let watcher;
+  function watchDismiss() {
+    watcher?.destroy();
+    if (!window.CloseWatcher || !narrow.matches || !(activePanel || $('shell').classList.contains('open') || actionsOpen())) return;
+    watcher = new CloseWatcher();
+    watcher.onclose = dismiss;
+  }
+  const actionsOpen = () => $('more-actions').getAttribute('aria-expanded') === 'true';
+  function viewOptions(open) {
+    $('more-actions').setAttribute('aria-expanded',String(open));
+    watchDismiss();
+  }
+  $('more-actions').onclick = () => viewOptions(!actionsOpen());
+  function dismiss() {
+    if (activePanel) {
+      const trigger = $(activePanel);
+      panel(null);
+      (trigger.getClientRects().length ? trigger : $('more-actions')).focus({preventScroll:true});
+    } else if (actionsOpen()) {
+      viewOptions(false);
+      $('more-actions').focus({preventScroll:true});
+    } else if ($('shell').classList.contains('open')) closeMenu();
+    else return false;
+    return true;
+  }
   $('menu').onclick = () => {
+    if (route) return goBack();
     if (!narrow.matches) {
       const folded = $('shell').classList.toggle('folded');
       $('menu').setAttribute('aria-expanded', String(!folded));
@@ -279,19 +311,25 @@ export function createExplorer(options = {}) {
     $('menu').setAttribute('aria-expanded', 'true');
     page?.menu?.setAttribute('aria-expanded', 'true');
     $('content').inert = true;
-    $('close-menu').focus();
+    $('close-menu').focus({preventScroll:true});
+    $('rail').scrollTop = 0;
+    watchDismiss();
   };
   function closeMenu() {
     if (!$('shell').classList.contains('open')) return;
+    if (activePanel) panel(null);
     $('shell').classList.remove('open');
     $('menu').setAttribute('aria-expanded', 'false');
     $('content').inert = false;
     page?.menu?.setAttribute('aria-expanded', 'false');
-    if (narrow.matches) (page?.menu || $('menu')).focus({ preventScroll: true });
-    else $('tree').querySelector('[aria-current]')?.focus();
+    (page?.menu || $('menu')).focus({ preventScroll: true });
+    watchDismiss();
   }
   narrow.addEventListener('change', () => {
+    viewOptions(false);
+    panel(null);
     if (!narrow.matches) closeMenu();
+    if (!route) $('menu').setAttribute('aria-expanded', String(!narrow.matches && !$('shell').classList.contains('folded')));
   });
   $('show-results').onclick = $('close-menu').onclick = $('scrim').onclick = closeMenu;
 
@@ -360,23 +398,34 @@ export function createExplorer(options = {}) {
       loaded: route ? 0 : feed?.loaded || 0,
       pages: Number($('detail').querySelector('[data-pages]')?.dataset.pages || 0) }, '');
   }
-  function anchor(target, cls, text) {
+  function anchor(target, cls, text, row) {
     const a = el('a', cls, text);
     a.href = routeHash(state, target, model);
     a.dataset.id = target.id;
     a.onclick = (e) => {
       if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       e.preventDefault();
-      navigate(state, { item: target });
+      navigate(state, { item: target, row });
     };
     return a;
   }
   function reading(open) {
     $('reader').hidden = $('detail-actions').hidden = !open;
+    const leading = $('menu');
+    leading.replaceChildren(icon(open ? 'back' : 'menu'));
+    leading.setAttribute('aria-label',open ? '后退' : '搜索、已保存的查询与筛选');
+    if (open) {
+      leading.removeAttribute('aria-controls');
+      leading.removeAttribute('aria-expanded');
+    } else {
+      leading.setAttribute('aria-controls','sidebar');
+      leading.setAttribute('aria-expanded',String(narrow.matches ? $('shell').classList.contains('open') : !$('shell').classList.contains('folded')));
+    }
+    $('count').hidden = $('more-actions').hidden = open;
+    $('shell').classList.toggle('is-reading',open);
     $('topbar').hidden = false;
     $('group-section').hidden = open;
-    $('filter-section').hidden = false;
-    $('filter-section').classList.toggle('reading', open);
+    $('filter-section').hidden = open;
     $('show-results').textContent = '查看结果';
     savedQueriesUI.sync(state, open);
     document.querySelector('.actions').hidden = open;
@@ -385,7 +434,7 @@ export function createExplorer(options = {}) {
       $('notice-bar').hidden = true;
       $('notice-bar').replaceChildren();
     }
-    for (const id of ['reader-context','detail-notice','detail']) $(id).replaceChildren();
+    for (const id of ['detail-notice','detail']) $(id).replaceChildren();
   }
   function leavePage() {
     if (!page?.active) return;
@@ -416,8 +465,9 @@ export function createExplorer(options = {}) {
     navigate(openCollection(state,group,model));
   }
 
-  function navigate(next, { replace = false, keepPanel = false, keepMenu = false, fromHistory = false, item, notices = [] } = {}) {
+  function navigate(next, { replace = false, keepPanel = false, keepMenu = false, fromHistory = false, item, row, notices = [] } = {}) {
     if (denied) return;
+    viewOptions(false);
     if (next.layout === 'table' && next.select === undefined)
       next = { ...next, select:defaultSelect(next,model) };
     const hash = routeHash(next, item, model);
@@ -457,13 +507,13 @@ export function createExplorer(options = {}) {
     if (!keepPanel) panel(null);
     if (!keepMenu) closeMenu();
     reading(!!route);
-    if (changed || fromHistory) showClass(selected());
+    if (!route && (changed || fromHistory)) showClass(selected());
     const saved = fromHistory ? history.state : null;
     workspace.sync(state, !!route);
     const resume = !item && fromHistory && feed?.cursorId && feed.hash === routeHash(state,null,model) ? feed : null;
     const resumeId = resume?.cursorId;
     const restoreCount = options.continuous ? Math.max(saved?.loaded || 0, resume ? resume.start - state.offset + resume.ids.indexOf(resumeId) + 1 : 0) : 0;
-    const done = route ? showItem(saved) : query(layoutOnly ? feed?.loaded : restoreCount, fromHistory && feed?.list ? feed : null);
+    const done = route ? showItem(saved,row) : query(layoutOnly ? feed?.loaded : restoreCount, fromHistory && feed?.list ? feed : null);
     const expected = currentHash;
     if (fromHistory) done.then(() => {
       if (denied || currentHash !== expected) return;
@@ -473,32 +523,27 @@ export function createExplorer(options = {}) {
         if (!node) return;
         const rect = node.getBoundingClientRect();
         if (rect.top < 65 || rect.bottom > innerHeight) node.scrollIntoView({block:'center'});
-        node.classList.add('resume-point');
       }
     });
     if (!fromHistory && !keepPanel) window.scrollTo(0, 0);
   }
-  $('back-item').onclick = () => history.back();
-  $('back-list').onclick = () => {
+  function goBack() {
+    if (history.state?.depth > 1) return history.back();
     if (page?.back()) return;
     if (!options.continuous && feed && feed.origin !== feed.hash && !route.via)
       return navigate(state, {replace:true,fromHistory:true});
-    if (feed?.fromReload && feed.cursorId && !route.via) {
-      // Back after a full reload can restore a different browser document.
-      // Return to the containing page without replaying hundreds of batches.
-      const offset = Math.floor((feed.start + feed.ids.indexOf(feed.cursorId)) / pageSize) * pageSize;
-      const next = { ...state,offset };
-      feed.hash = routeHash(next,null,model);
-      navigate(next, { replace:true, fromHistory:true });
-    }
-    else if (history.state?.fromList && history.state.depth) history.go(-history.state.depth);
-    else navigate(state);
-  };
-  async function showItem(saved) {
+    if (history.state?.depth) history.back();
+    else navigate(state, {replace:true});
+  }
+  async function showItem(saved,row) {
     request?.abort();
     const ctl = (request = new AbortController());
     for (const id of ['result','paginator','chips','count','dimension']) $(id).replaceChildren();
     const detail = $('detail');
+    $('heading').textContent = `#${route.id}`;
+    document.title = `${brand} · #${route.id}`;
+    $('item-position').textContent = '';
+    $('prev-item').hidden = $('next-item').hidden = true;
     if (saved && !route.via && !feed && Number.isSafeInteger(saved.cursor) && saved.cursor >= state.offset) {
       // Refresh has no in-memory feed. Rebuild only the containing page and
       // check its ID at the old rank rather than trusting a stale index.
@@ -508,22 +553,16 @@ export function createExplorer(options = {}) {
         if (ctl.signal.aborted) return;
         if (!data.grouped && String(data.items[saved.cursor - start]?.id) === route.id) {
           const hash = routeHash(state,null,model);
-          feed = { hash, origin:hash, start, total:data.total, metadata:new Set(),fromReload:true,
+          feed = { hash, origin:hash, start, total:data.total, metadata:new Set(),
             ids:data.items.map((row) => String(row.id)), loaded:0 };
           for (const row of data.items) options.track?.(feed.metadata,row,data);
         }
       } catch { if (ctl.signal.aborted) return; }
     }
     readerNav();
-    $('back-item').textContent = '上一级';
-    $('back-list').textContent = '返回列表';
-    $('back-item').hidden = !history.state?.depth || (history.state.fromList && history.state.depth === 1);
-    $('reader-context').textContent = `来自${names[state.class] || state.class}列表${state.filters.length ? ' · 已保留 ' + filterCount(state.filters) + ' 项筛选' : ''}${state.offset ? ' · 第 ' + (state.offset / pageSize + 1) + ' 页' : ''}`;
-    $('heading').textContent = '详情';
-    document.title = `${brand} · 详情`;
     detail.textContent = '正在读取…';
     try {
-      await readItem({ ...cardContext(), route, api, navigate, deny,
+      await readItem({ ...cardContext(), route, row, api, navigate, deny,
         metadata: feed?.hash === routeHash(state,null,model) ? feed.metadata : undefined,
         turn: (dir) => $(dir < 0 ? 'prev-item' : 'next-item').click(),
         signal: ctl.signal, detail, notice: $('detail-notice'), restorePages: saved?.pages,
@@ -537,11 +576,10 @@ export function createExplorer(options = {}) {
           currentHash = routeHash(state,route,model);
           history.replaceState({ ...history.state, y:scrollY }, '', currentHash);
         },
-        heading(type) {
-          $('heading').textContent = names[type] || type;
-          document.title = `${brand} · ${names[type] || type}`;
+        heading(title) {
+          if (options.readItem && !ctl.signal.aborted) $('heading').textContent = title;
         } });
-      if (!ctl.signal.aborted && !saved) $('back-list').focus({ preventScroll: true });
+      if (!ctl.signal.aborted && !saved && document.activeElement === document.body) $('menu').focus({ preventScroll:true });
     } catch (error) {
       if (ctl.signal.aborted) return;
       const failure = el('div', 'empty error', error.message);
@@ -815,6 +853,8 @@ export function createExplorer(options = {}) {
   function panel(id, memberPath, edit) {
     if (id) $('feedback').hidden = true;
     activePanel = id;
+    if (actionsOpen()) viewOptions(false);
+    watchDismiss();
     editing = edit;
     for (const name of panels) {
       const open = name === id;
@@ -848,7 +888,7 @@ export function createExplorer(options = {}) {
       drawSort();
       focusSort();
     } else if (id === 'select') {
-      const close = () => { panel(null); $('select').focus(); };
+      const close = () => dismiss();
       openSelect({ container:$('select-editor'), state, model, el, button, icon, label, names, close,
         apply(select) {
           close();
@@ -860,25 +900,17 @@ export function createExplorer(options = {}) {
   }
   for (const name of panels) {
     $(name).onclick = () => panel(activePanel === name ? null : name);
-    const close = button('', () => { panel(null); $(name).focus(); }, 'icon-only');
+    const close = button('', dismiss, 'icon-only');
     close.setAttribute('aria-label', '关闭面板');
     close.append(icon('close'));
     $(name + '-panel').querySelector('.editor-head').append(close);
   }
   document.addEventListener('pointerdown', e => {
+    if (actionsOpen() && !e.target.closest('#view-actions,#more-actions')) viewOptions(false);
     if (activePanel && !$(activePanel + '-panel').contains(e.target) && !$(activePanel).contains(e.target)) panel(null);
   });
   document.addEventListener('keydown', e => {
-    if (e.key !== 'Escape') return;
-    if (activePanel) {
-      const trigger = $(activePanel);
-      panel(null);
-      trigger.focus();
-      e.preventDefault();
-    } else if ($('shell').classList.contains('open')) {
-      closeMenu();
-      e.preventDefault();
-    }
+    if (e.key === 'Escape' && !document.querySelector('dialog[open]') && dismiss()) e.preventDefault();
   });
 
   function configureField() {
@@ -1293,15 +1325,16 @@ export function createExplorer(options = {}) {
     if (denied || !state || page?.active || event.defaultPrevented || event.isComposing ||
         event.ctrlKey || event.metaKey || event.altKey || $('shell').classList.contains('open') ||
         document.querySelector('dialog[open]') || event.target.closest('input,select,textarea,[contenteditable]')) return;
-    if (event.key === '/' && model.browse) {
+    if (event.key === '/' && model.browse && !route) {
       event.preventDefault();
+      if (narrow.matches || $('shell').classList.contains('folded')) $('menu').click();
       $('search').focus();
       $('search').select();
       return;
     }
     if (!route) return;
     if (options.readerKey?.(event, $('detail'))) return;
-    const id = { ArrowLeft:'prev-item', ArrowRight:'next-item', Escape:$('back-item').hidden ? 'back-list' : 'back-item' }[event.key];
+    const id = { ArrowLeft:'prev-item', ArrowRight:'next-item', Escape:'menu' }[event.key];
     if (id && !$(id).hidden && !$(id).disabled) { event.preventDefault(); $(id).click(); }
   });
 
@@ -1354,13 +1387,18 @@ export function createExplorer(options = {}) {
     nav.replaceChildren();
     if (!current.more && !state.offset && current.loaded <= pageSize) return;
     const move = (delta) => navigate({ ...state, offset:state.offset + delta * pageSize });
-    const prev = button('上一页',() => move(-1));
-    const next = button('下一页',() => move(1));
+    const prev = button('',() => move(-1),'icon-only');
+    const next = button('',() => move(1),'icon-only');
+    prev.setAttribute('aria-label','上一页');
+    next.setAttribute('aria-label','下一页');
+    prev.append(icon('back'));
+    next.append(icon('arrow'));
     prev.disabled = state.offset === 0;
     next.disabled = !current.more;
-    const text = current.loaded > pageSize ? `已显示 ${numeral(current.loaded)} 项` : `第 ${state.offset / pageSize + 1} 页`;
-    nav.append(el('span','',text));
-    if (current.loaded <= pageSize) nav.append(prev, next);
+    const page = numeral(state.offset / pageSize + 1);
+    const text = current.grouped ? `第 ${page} 页` : `${page} / ${numeral(Math.ceil(current.total / pageSize))}`;
+    if (current.loaded <= pageSize) nav.append(prev, el('span','',text), next);
+    else nav.append(el('span','',`已显示 ${numeral(current.loaded)} 项`));
     if (current.more && options.continuous) {
       const more = button('显示更多',load);
       more.id = 'more';
@@ -1382,7 +1420,7 @@ export function createExplorer(options = {}) {
       current.grouped = data.grouped;
       current.total = data.total;
       const inactive = !data.grouped && state.sort.some(({field}) => !fieldFor(field)?.sortable);
-      $('count').textContent = `${numeral(data.total)} 条记录`;
+      $('count').textContent = `共 ${numeral(data.total)} 条记录${state.search ? ' · ' + state.search : ''}`;
       $('dimension').textContent = inactive ? '当前显示记录，分组专用排序已暂停' : '';
       $('show-results').textContent = `查看 ${numeral(data.total)} 条结果`;
       if (data.grouped) {
@@ -1442,6 +1480,7 @@ export function createExplorer(options = {}) {
     renderNotices();
     $('flat')?.remove();
     $('count').textContent = '正在查询…';
+    $('show-results').textContent = '正在查询…';
     for (const id of ['dimension','result','paginator']) $(id).replaceChildren();
     let busy = false;
     const observer = new IntersectionObserver((entries) => {
@@ -1468,9 +1507,8 @@ export function createExplorer(options = {}) {
             current.ids = snapshot.ids.slice(0, snapshot.loaded);
             current.metadata = snapshot.metadata;
             current.more = snapshot.more;
-            $('count').textContent = `${numeral(page.total)} 条记录`;
+            $('count').textContent = `共 ${numeral(page.total)} 条记录${state.search ? ' · ' + state.search : ''}`;
             $('show-results').textContent = `查看 ${numeral(page.total)} 条结果`;
-            for (const last of snapshot.list.querySelectorAll('.resume-point')) last.classList.remove('resume-point');
             $('result').replaceChildren(snapshot.list);
             window.scrollTo(0, history.state?.y || 0);
             options.remount?.(snapshot.list, current.extras);
@@ -1498,6 +1536,7 @@ export function createExplorer(options = {}) {
           $('paginator').replaceChildren(failure);
         } else {
           $('count').textContent = '查询未完成';
+          $('show-results').textContent = '查看查询错误';
           $('dimension').replaceChildren();
           failure.append(button('重试',() => query(),'link'));
           $('result').replaceChildren(failure);
@@ -1507,6 +1546,7 @@ export function createExplorer(options = {}) {
     await load();
   }
   $('refresh').onclick = () => {
+    viewOptions(false);
     query();
   };
 

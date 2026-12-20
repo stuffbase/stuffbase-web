@@ -19,6 +19,8 @@ Open the printed URL. The [example](https://github.com/stuffbase/stuffbase/tree/
 
 ## One query, several views
 
+On phones the list opens first. The left button opens a full-screen query pane with search, saved queries, filters and groups. The right **⋯** button holds display options. Tap anywhere on a row or card to open the full record; projected links still open their own targets. Use the table for cell-level filtering. On wider screens the same query pane becomes a collapsible sidebar.
+
 Choose a type in **筛选 → 类型**. In **字段** (display fields), select scalars, link IDs or counts, or expand a link in either direction to pick related fields. **路径** follows a single link without returning the object. The table view offers clickable sort headers and value filters. Switching type removes incompatible paths; if no chosen fields survive, only identity remains. Use browser Back to undo a drill. A shared URL that no longer validates fails rather than silently dropping filters.
 
 ![Saved query with a nested table](docs/saved.png)

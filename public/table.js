@@ -117,7 +117,7 @@ function cell(root, column, ctx) {
         const relation = object || step.meta?.kind === 'Link';
         if (!object && relation) line.append(link(root, raw, key, text));
         const op = field?.ops?.includes('eq') ? '等于' : field?.ops?.includes('contains') && raw ? '包含' : null;
-        if (op) {
+        if (op && ctx.state.layout === 'table') {
           const action = button(relation ? '' : text, () => filterBy(key, raw), 'projection-filter');
           action.title = `追加筛选：${label} ${op} ${text}`;
           action.setAttribute('aria-label', action.title);

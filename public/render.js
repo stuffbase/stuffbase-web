@@ -146,12 +146,63 @@ function row(item, labels, card, ctx, view, grid) {
   const node = el('li', 'record schema-row');
   node.dataset.id = id;
   node.dataset.type = item.type;
-  const face = view.face(card ?? item, ctx, { list: !grid, labels });
-  // A label table describes links, not the page's roots: using it here
-  // would change the same row's title depending on who else is on the page.
-  const heading = ctx.anchor({ id }, 'row-title record-open', `${type} #${id}`);
-  node.append(face, heading, el('span', 'kind', type), body(item, labels, ctx));
+  // A single native link owns the whole hit area. The preview is visual
+  // content, not another interactive copy of the detail tree.
+  const open = ctx.anchor({ id }, 'record-open record-tile', '', item);
+  const title = `${type} #${id}`;
+  open.setAttribute('aria-label', title);
+  if (grid || view.face !== base.face) open.append(view.face(card ?? item, ctx, { list: !grid, labels }));
+  if (!grid) {
+    const info = el('span','record-info');
+    const head = el('span','record-heading');
+    head.append(el('strong','row-title',title));
+    const fields = previewFields(item, labels, ctx);
+    const date = fields.find(f => f.kind === 'DateTime');
+    if (date) {
+      const time = el('span','record-time',date.text.replace(/日 .+$/, '日'));
+      time.title = date.text;
+      head.append(time);
+    }
+    const copy = fields.filter(f => f !== date).slice(0,3).map(f=>f.summary).join(' · ');
+    info.append(head);
+    if (copy) {
+      info.append(el('span','record-description',copy));
+      open.setAttribute('aria-label', `${title}，${copy}`);
+    }
+    open.append(info);
+  }
+  node.append(open);
   return node;
+}
+
+// Prefer readable scalars over collection sizes and opaque IDs. Never open a
+// collection while constructing the list or use an app-specific title field.
+function previewFields(item, labels, ctx) {
+  const fields = [];
+  const views = ctx.views ?? defaultViews;
+  function visit(owner, data) {
+    const def = ctx.model.definitions.find(d => d.name === owner);
+    for (const {name,shape} of def?.fields ?? []) {
+      const value = data?.[name];
+      if (value == null || value === '') continue;
+      const inner = shape.kind === 'option' ? shape.inner : shape;
+      if (inner.kind === 'parent' || inner.kind === 'object') {
+        visit(inner.target,value);
+        continue;
+      }
+      const kind = inner.base ?? inner.name ?? inner.kind;
+      const key = `${owner}.${name}`;
+      if (['list','set'].includes(inner.kind) && !(value.positioned ?? value).length) continue;
+      const formatted = views.render(shape,value,ctx,{item,labels,key,path:key,face:true});
+      const text = formatted.textContent.trim().replace(/\s+/g,' ');
+      if (!text) continue;
+      const rank = ['Text','Token'].includes(kind) ? 0 : kind === 'DateTime' ? 1 : inner.kind === 'link' ? 2 : kind === 'Blob' ? 4 : 3;
+      const short = text.length > 120 ? text.slice(0,119).replace(/[\uD800-\uDBFF]$/,'')+'…' : text;
+      fields.push({kind, rank, key, text:short, summary:rank === 3 ? `${ctx.label?.(key) ?? name} ${short}` : short});
+    }
+  }
+  visit(item.type,item.data);
+  return fields.sort((a,b) => a.rank-b.rank);
 }
 
 const base = {
@@ -165,8 +216,10 @@ const base = {
       const value = data?.[name];
       if (info.face && value == null) continue;
       const label = shape.kind === 'parent' ? (ctx.names?.[shape.target] ?? shape.target) : (ctx.label?.(key) ?? name);
-      const title = el(info.face ? 'span' : 'dt', 'schema-key', label);
-      const field = el(info.face ? 'span' : 'dd', 'schema-value');
+      const parent = shape.kind === 'parent' ? ' inherited' : '';
+      const title = el(info.face ? 'span' : 'dt', 'schema-key'+parent, label);
+      title.title = key;
+      const field = el(info.face ? 'span' : 'dd', 'schema-value'+parent);
       field.append(views.render(shape, value, ctx, { ...info, key, path }));
       content.append(title, field);
       if (info.face && content.childElementCount >= 6) break;
@@ -182,29 +235,13 @@ const base = {
     else {
       // Flatten the leading values instead of squeezing nested definition
       // lists inside a small preview. Use the same named/field formatters.
-      const views = ctx.views ?? defaultViews;
       face.append(ctx.el('span', 'cover-kind', `${type} #${item.id}`));
-      let remaining = 3;
-      function preview(owner, data) {
-        const def = ctx.model.definitions.find(d => d.name === owner);
-        for (const { name, shape } of def?.fields ?? []) {
-          if (!remaining) break;
-          const value = data?.[name];
-          if (value == null) continue;
-          const inner = shape.kind === 'option' ? shape.inner : shape;
-          if (inner.kind === 'object' || inner.kind === 'parent') {
-            preview(inner.target, value);
-            continue;
-          }
-          const key = `${owner}.${name}`;
-          const line = ctx.el('span', 'schema-preview');
-          line.append(ctx.el('span', 'schema-key', ctx.label?.(key) ?? name),
-            views.render(shape, value, ctx, { item, labels, key, path:key, face:true }));
-          face.append(line);
-          remaining--;
-        }
+      for (const {key,text} of previewFields(item,labels,ctx).slice(0,3)) {
+        const line = ctx.el('span', 'schema-preview');
+        line.append(ctx.el('span', 'schema-key', ctx.label?.(key) ?? key.split('.').at(-1)),
+          ctx.el('span','schema-atom',text));
+        face.append(line);
       }
-      preview(item.type, item.data);
     }
     return face;
   },
@@ -212,8 +249,7 @@ const base = {
   card(item, labels, card, ctx, view) { return row(item, labels, card, ctx, view, true); },
   detail(item, labels, ctx) {
     const article = ctx.el('article', 'schema-detail');
-    const type = ctx.names?.[item.type] || item.type;
-    article.append(ctx.el('h2', '', `${type} #${item.id}`), body(item, labels, ctx));
+    article.append(body(item, labels, ctx));
     mountRelations(article, item, ctx);
     return article;
   },

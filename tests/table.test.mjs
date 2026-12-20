@@ -99,8 +99,8 @@ test('projected list and cards preserve typed links, custom formatting and restr
     assert.match(target.textContent, /active/);
     assert.equal(all(target,'button').length,0);
     assert.equal(all(related,'entity-link').length,3);
-    all(related,'button')[0].click();
-    assert.deepEqual(ctx.calls,[[back,'1']]);
+    assert.equal(all(element,'button').length,0);
+    assert.deepEqual(ctx.calls,[]);
   }
 });
 

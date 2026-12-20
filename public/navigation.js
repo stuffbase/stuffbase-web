@@ -67,7 +67,7 @@ export function navigation(ctx, entries, matches, title) {
 
   function sync(s, reading) {
     $('search').value = s.search || '';
-    $('search').placeholder = `在${names[s.class] || s.class}中搜索`;
+    $('search').placeholder = `在 ${names[s.class] || s.class} 中搜索`;
     $('clear-search').hidden = !s.search;
     for (const layout of ['list', 'grid', 'table'])
       $(layout).setAttribute('aria-pressed', String((s.layout || 'list') === layout));

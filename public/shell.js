@@ -8,15 +8,18 @@ export function mountShell(brand, icon) {
       <button id="retry" class="primary" hidden>重新加载</button>
     </main>
     <div id="shell" hidden>
-      <aside id="sidebar">
+      <aside id="sidebar" aria-label="查询">
         <div class="brand">
-          <span data-brand></span><button
-            id="close-menu"
-            class="icon-only mobile"
-            aria-label="关闭侧栏"
-          ></button>
+          <button id="close-menu" class="icon-only mobile" aria-label="返回结果"></button>
+          <span data-brand></span><strong class="mobile">查询</strong>
+          <button id="theme" class="icon-only" aria-label="切换深浅外观" title="切换深浅外观"></button>
         </div>
         <div id="rail">
+          <form id="search-form" role="search">
+            <button type="submit" id="search-go" class="icon-only" aria-label="搜索"></button>
+            <input type="search" id="search" aria-label="搜索资料" placeholder="搜索资料" enterkeyhint="search" autocomplete="off" />
+            <button type="button" id="clear-search" class="icon-only" aria-label="清空搜索" hidden></button>
+          </form>
           <section id="saved-section" hidden aria-label="已保存的查询"></section>
           <div id="main-links"></div>
           <div id="presets"></div>
@@ -53,12 +56,14 @@ export function mountShell(brand, icon) {
               <div id="choice-panel" hidden>
                 <div class="choice-head">
                   <input id="choice-search" type="search" autocomplete="off" aria-label="搜索候选" placeholder="搜索候选" />
+                </div>
+                <div class="choice-info">
+                  <span id="choice-status" role="status"></span>
                   <div id="choice-pages">
                     <button id="choice-prev" type="button" class="icon-only" aria-label="上一页候选"></button>
                     <button id="choice-next" type="button" class="icon-only" aria-label="下一页候选"></button>
                   </div>
                 </div>
-                <span id="choice-status" role="status"></span>
                 <div id="choices" role="group" aria-label="点选即筛选"></div>
               </div>
               <button id="manual" type="button" class="link" hidden>手动输入精确值</button>
@@ -90,21 +95,17 @@ export function mountShell(brand, icon) {
       </aside>
       <button id="scrim" tabindex="-1" aria-label="收起侧栏"></button>
       <main id="content">
-        <div id="topbar">
-          <button id="menu" class="icon-only" aria-label="筛选与类别" aria-controls="sidebar" aria-expanded="false"></button>
-          <form id="search-form" role="search">
-            <button type="submit" id="search-go" class="icon-only" aria-label="搜索"></button>
-            <input type="search" id="search" aria-label="搜索资料" placeholder="搜索资料" autocomplete="off" />
-            <button type="button" class="icon-only" aria-label="清空搜索" id="clear-search" hidden></button>
-          </form>
-          <button id="theme" class="icon-only" aria-label="切换深浅外观" title="切换深浅外观"></button>
-        </div>
-        <header>
+        <header id="topbar">
+          <button id="menu" class="icon-only" aria-label="搜索、已保存的查询与筛选" aria-controls="sidebar" aria-expanded="false"></button>
           <div class="heading">
-            <h1 id="heading"></h1>
-            <button id="save-query" class="icon-only" hidden aria-label="保存当前查询"></button>
+            <div class="title-row">
+              <h1 id="heading"></h1>
+              <button id="save-query" class="icon-only" hidden aria-label="保存当前查询"></button>
+            </div>
+            <span id="count" role="status"></span>
           </div>
-          <div class="actions">
+          <button id="more-actions" class="icon-only" aria-label="显示选项" aria-expanded="false" aria-controls="view-actions"></button>
+          <div class="actions" id="view-actions" role="group" aria-label="显示选项">
             <button id="select" hidden aria-label="显示字段" aria-expanded="false" aria-controls="select-panel"><span>字段</span></button>
             <button id="sort" class="icon-only" aria-label="排序" aria-expanded="false" aria-controls="sort-panel"></button>
             <div id="layouts" role="group" aria-label="展示方式">
@@ -118,8 +119,6 @@ export function mountShell(brand, icon) {
             <button id="prev-item" class="icon-only" aria-label="上一条" title="上一条（←）" hidden></button>
             <span id="item-position"></span>
             <button id="next-item" class="icon-only" aria-label="下一条" title="下一条（→）" hidden></button>
-            <button id="back-item" hidden>上一级</button>
-            <button id="back-list">返回列表</button>
           </div>
         </header>
         <div id="panels">
@@ -141,11 +140,10 @@ export function mountShell(brand, icon) {
         </div>
         <div id="notice-bar" role="status" hidden></div>
         <div id="reader" hidden>
-          <div id="reader-context"></div>
           <div id="detail-notice" role="status"></div>
           <div id="detail"></div>
         </div>
-        <div id="summary"><span id="count" role="status"></span><span id="dimension"></span></div>
+        <div id="summary"><span id="dimension"></span></div>
         <div id="result"></div>
         <div id="paginator"></div>
         <button id="to-top" class="icon-only" hidden aria-label="回到顶部"></button>

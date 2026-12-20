@@ -44,7 +44,7 @@ const views = createViews({
 }).bindModel(model);
 const ctx = {
   model, views, el, names: {},
-  anchor(route, cls, text) { return { ...el('a', cls, text), route }; },
+  anchor(route, cls, text) { return Object.assign(el('a', cls, text), { route }); },
   link(item, id, key, text) { return { ...el('a', 'entity-link', text), item, id, key }; },
 };
 
@@ -77,11 +77,19 @@ test('named DOM renderers work recursively but faces remain visual only', () => 
   assert.equal(all(face, 'strong').length, 0);
 });
 
-test('list, card and detail share recursive fields, lazy collections and navigation', () => {
-  for (const layout of ['list', 'grid', 'detail']) {
-    const node = layout === 'detail' ? views.resolve('Batch').detail(item, {}, ctx)
-      : recordCard(item, {}, item, { ...ctx, state: { layout } });
-    if (layout !== 'detail') assert.deepEqual(all(node, 'a')[0].route, { id: '42' });
+test('a single native link covers the entire list item or grid card', () => {
+  for (const layout of ['list','grid']) {
+    const node = recordCard(item, {}, item, { ...ctx, state: { layout } });
+    assert.equal(node.children.length,1);
+    assert.equal(all(node,'a').length,1);
+    assert.deepEqual(node.children[0].route,{ id:'42' });
+    assert.match(node.textContent,/ID:a/);
+    assert.equal(all(node,'details').length,0);
+  }
+});
+
+test('detail retains recursive fields, lazy collections and navigation', () => {
+    const node = views.resolve('Batch').detail(item, {}, ctx);
     assert.match(node.textContent, /ID:a/);
     assert.match(node.textContent, /未设置/);
     assert.match(node.textContent, /否/);
@@ -99,7 +107,6 @@ test('list, card and detail share recursive fields, lazy collections and navigat
     assert.equal(link.item, item);
     assert.equal(link.key, 'Batch.tasks[].assignees');
     assert.equal(link.id, '18446744073709551615');
-  }
 });
 
 test('group samples reuse the type face without nesting interactive links in the group button', () => {

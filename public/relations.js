@@ -106,7 +106,8 @@ function mountGroup(section, item, fields, saved, ctx) {
   pages.hidden = true;
   const prev = button('上一页', () => load(offset - limit));
   const next = button('下一页', () => load(offset + limit));
-  pages.append(prev, next);
+  const pageNumber = el('span', 'relation-page');
+  pages.append(prev, pageNumber, next);
   details.append(controls, preferences, status, list, pages);
 
   const savedOffset = Number(prior?.offset ?? prior);
@@ -149,8 +150,8 @@ function mountGroup(section, item, fields, saved, ctx) {
       pages.hidden = !start && !more;
       prev.disabled = !start;
       next.disabled = !more;
-      const page = pages.hidden ? '' : ` · 第 ${1 + start / limit} 页`;
-      status.textContent = items.length ? `共 ${numberText(total)} 条${page}` : '暂无引用';
+      pageNumber.textContent = pages.hidden ? '' : `第 ${1 + start / limit} 页`;
+      status.textContent = items.length ? `共 ${numberText(total)} 条` : '暂无引用';
     } catch {
       if (signal.aborted || !details.open) return;
       list.replaceChildren();
