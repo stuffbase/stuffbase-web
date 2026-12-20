@@ -17,12 +17,12 @@ export function mountShell(brand, icon) {
           ></button>
         </div>
         <div id="rail">
-          <nav id="main-links" aria-label="资料库"></nav>
-          <nav id="presets" aria-label="浏览资料"></nav>
+          <section id="saved-section" hidden aria-label="已保存的查询"></section>
+          <div id="main-links"></div>
+          <div id="presets"></div>
           <section id="filter-section" class="rail-section" aria-label="筛选">
             <div class="rail-head">
               <span class="rail-label">筛选</span>
-              <button id="undo-range" class="link" hidden>撤销范围</button>
               <button id="unfilter" class="link" hidden>清除</button>
               <button id="filter" class="icon-only" aria-label="添加筛选" title="添加筛选" aria-expanded="false" aria-controls="filter-panel"></button>
             </div>
@@ -36,7 +36,11 @@ export function mountShell(brand, icon) {
             <form id="filter-panel" class="flyout" role="dialog" aria-label="筛选条件" hidden>
               <div class="editor-head"><button id="field-back" type="button" class="link" hidden>‹ 字段</button><strong id="filter-caption">添加筛选</strong></div>
               <div id="field-picker">
-                <input id="field-search" type="search" placeholder="搜索字段…" aria-label="搜索字段" />
+                <div class="field-tools">
+                  <input id="field-search" type="search" placeholder="搜索字段或类型…" aria-label="搜索字段" />
+                  <select id="field-direction" aria-label="筛选字段方向"></select>
+                </div>
+                <div id="field-path" class="field-path" aria-label="筛选路径"></div>
                 <div id="field-list"></div>
               </div>
               <select id="field" aria-label="字段" hidden></select>
@@ -73,8 +77,11 @@ export function mountShell(brand, icon) {
             <div id="active-groups"></div>
             <div id="group-panel" class="flyout" role="dialog" aria-label="选择分组" hidden>
               <div class="editor-head">分组依据</div>
-              <input id="group-search" type="search" placeholder="搜索分组字段…" aria-label="搜索分组字段" />
-              <div id="group-path"></div>
+              <div class="field-tools">
+                <input id="group-search" type="search" placeholder="搜索分组字段或类型…" aria-label="搜索分组字段" />
+                <select id="group-direction" aria-label="分组字段方向"></select>
+              </div>
+              <div id="group-path" class="field-path" aria-label="分组路径"></div>
               <div id="group-fields"></div>
             </div>
           </section>
@@ -95,11 +102,16 @@ export function mountShell(brand, icon) {
         <header>
           <div class="heading">
             <h1 id="heading"></h1>
-            <div id="ranges" aria-label="当前范围"></div>
+            <button id="save-query" class="icon-only" hidden aria-label="保存当前查询"></button>
           </div>
           <div class="actions">
+            <button id="select" hidden aria-label="显示字段" aria-expanded="false" aria-controls="select-panel"><span>字段</span></button>
             <button id="sort" class="icon-only" aria-label="排序" aria-expanded="false" aria-controls="sort-panel"></button>
-            <div id="layouts" role="group" aria-label="展示方式"><button class="icon-only" id="grid" title="卡片视图" aria-label="卡片视图"></button><button class="icon-only" id="list" title="列表视图" aria-label="列表视图"></button></div>
+            <div id="layouts" role="group" aria-label="展示方式">
+              <button class="icon-only" id="grid" title="卡片视图" aria-label="卡片视图"></button>
+              <button class="icon-only" id="list" title="列表视图" aria-label="列表视图"></button>
+              <button class="icon-only" id="table" hidden title="表格视图" aria-label="表格视图"></button>
+            </div>
             <button id="refresh" class="icon-only" aria-label="刷新" title="从服务重新查询"></button>
           </div>
           <div id="detail-actions" hidden>
@@ -111,6 +123,10 @@ export function mountShell(brand, icon) {
           </div>
         </header>
         <div id="panels">
+          <div id="select-panel" class="flyout" role="dialog" aria-label="显示字段" hidden>
+            <div class="editor-head">显示字段</div>
+            <div id="select-editor"></div>
+          </div>
           <div id="sort-panel" class="flyout" role="dialog" aria-label="排序" hidden>
             <div class="group-heading editor-head">
               <strong id="sort-heading"></strong>

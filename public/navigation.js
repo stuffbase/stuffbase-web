@@ -1,11 +1,10 @@
 const $ = (id) => document.getElementById(id);
 
-// Default navigation offers a clean query per class, including unrelated roots.
+// One class picker, not a parallel list of destinations. Hosts may opt into
+// presets; the default rail is entirely query-based.
 export function navigation(ctx, entries, matches, title) {
   const { model, el, icon, names, navigate, getState, href, closeMenu, home, initial } = ctx;
-  entries ??= model.classes.map(({ name }, i) => [
-    `class-${i}`, names[name] || name, name, { ...initial(model), class: name },
-  ]);
+  entries ??= [];
   matches ??= (s, preset) => s.class === preset.class;
   let timer;
   function tell(text) {
@@ -56,9 +55,9 @@ export function navigation(ctx, entries, matches, title) {
   };
   $('search').onsearch = () => { if (!$('search').value && getState()?.search) $('clear-search').click(); };
 
-  for (const layout of ['list', 'grid']) $(layout).onclick = () => {
+  for (const layout of ['list', 'grid', 'table']) $(layout).onclick = () => {
     const s = getState();
-    if ((s.layout || 'list') !== layout) go({ ...s, layout: layout === 'grid' ? 'grid' : undefined });
+    if (s && (s.layout || 'list') !== layout) go({ ...s, layout: layout === 'list' ? undefined : layout });
   };
 
   function titleFor(s) {
@@ -70,7 +69,7 @@ export function navigation(ctx, entries, matches, title) {
     $('search').value = s.search || '';
     $('search').placeholder = `在${names[s.class] || s.class}中搜索`;
     $('clear-search').hidden = !s.search;
-    for (const layout of ['list', 'grid'])
+    for (const layout of ['list', 'grid', 'table'])
       $(layout).setAttribute('aria-pressed', String((s.layout || 'list') === layout));
     for (const { link, preset } of links) {
       if (matches(s, preset)) link.setAttribute('aria-current', 'page');

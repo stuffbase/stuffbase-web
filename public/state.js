@@ -14,10 +14,13 @@ export function validateModel(model) {
     'choices',
   ];
   const names = new Set(model.classes.map((c) => c.name));
-  const { browse } = model;
+  const { browse, select } = model;
   if (
     !names.size || names.size !== model.classes.length ||
     (browse !== undefined && (!Number.isSafeInteger(browse?.maxSearch) || browse.maxSearch < 1)) ||
+    (select !== undefined && (!['depth', 'nodes', 'aliasBytes', 'defaultLimit', 'maxLimit'].every(
+      key => Number.isSafeInteger(select?.[key]) && select[key] > 0,
+    ) || select.defaultLimit > select.maxLimit)) ||
     !['filters', 'groups', 'sort', 'depth'].every(
       (k) => Number.isSafeInteger(model.limits?.[k]) && model.limits[k] > 0,
     ) ||
@@ -60,11 +63,14 @@ export function validId(value) {
 
 // Choice searches are independent of the root search and pagination.
 export function queryBody(state, { choices, limit = pageSize, offset } = {}) {
-  const { filters, groups, sort, search } = state;
+  const { filters, groups, sort, search, select } = state;
   const body = { class: state.class, filters, limit, offset: offset ?? (choices ? 0 : state.offset) };
   if (search) body.search = search;
-  return choices ? { ...body, choices } : { ...body, groups, sort, cards: true };
+  if (choices) return { ...body, choices };
+  return { ...body, groups, sort, ...(select === undefined ? { cards: true } : { select }) };
 }
+
+const utf8 = new TextEncoder();
 
 // Qualify only the current level. A real member starts a fresh nullability
 // context: a missing owner affects the collection count, not its members.
@@ -94,7 +100,7 @@ function qualify(parent, field) {
 }
 
 export function resolveField(state, key, model) {
-  if (typeof key !== 'string' || !key) return;
+  if (typeof key !== 'string' || !key || utf8.encode(key).length > 512) return;
   const steps = key.split('>');
   if (steps.length > model.limits.depth + 1) return;
   let parent;
@@ -102,7 +108,7 @@ export function resolveField(state, key, model) {
     if (parent && (parent.kind !== 'Link' || step === 'type')) return;
     const owner = model.classes.find((c) => c.name === (parent ? parent.target : state.class));
     const field = owner?.fields.find((f) => f.key === step);
-    if (!field) return;
+    if (!field || (parent && !field.ops.length)) return;
     parent = qualify(parent, field);
   }
   return parent;
@@ -187,17 +193,112 @@ export function descendant(type, parent, model) {
 
 export function choose(state, target, model) {
   const next = { ...state, class: target.name };
+  if (state.select !== undefined) next.select = selection(next, model, true);
   next.filters = state.filters.filter((f) => validFilters(next, [f], model));
   const groups = state.groups.filter((key) => resolveField(next, key, model)?.groupable);
   return setGroups(next, groups, model);
 }
 
+export function selectableScalar(field) {
+  return !!field && !field.many &&
+    ['UInt', 'Bool', 'Blob', 'Link', 'Text', 'Token', 'DateTime'].includes(field.kind);
+}
+
+export function expandableLink(field) {
+  return field?.kind === 'Link' && !field.key.includes('>') &&
+    (!field.many || (!field.nullable && field.scopes.length <= 1));
+}
+
+// Integer property names would silently move ahead of the user's first column.
+export function validAlias(key, model) {
+  return !!key.trim() && !/^(0|[1-9]\d*)$|\p{Cc}|\p{Cs}/u.test(key) &&
+    !['__proto__', 'prototype', 'constructor', '$serde_json::private::RawValue'].includes(key) &&
+    utf8.encode(key).length <= model.select.aliasBytes;
+}
+
+const relationKeys = ['field', 'class', 'filters', 'sort', 'offset', 'limit', 'select'];
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Resolve values, never captions or aliases. Only an explicit change of class
+// can discard an incompatible branch; a replay must preserve every predicate.
+function selection(state, model, prune = false) {
+  const limits = model.select;
+  let nodes = 0;
+  function visit(owner, select, depth) {
+    if (!limits || !object(select) || depth > limits.depth) return;
+    const result = {};
+    for (const [alias, entry] of Object.entries(select)) {
+      if (++nodes > limits.nodes || !validAlias(alias, model)) return;
+      const scalar = typeof entry === 'string';
+      const key = scalar ? entry : entry?.field;
+      const field = resolveField(owner, key, model);
+      if (!field) {
+        if (prune) continue;
+        return;
+      }
+      if (scalar) {
+        if (!selectableScalar(field) || depth + key.split('>').length - 1 > limits.depth) return;
+        result[alias] = key;
+        continue;
+      }
+      if (!object(entry) || !expandableLink(field) ||
+          Object.keys(entry).some(k => !relationKeys.includes(k))) return;
+      const { class: type = field.target, filters = [], sort = [], limit, offset } = entry;
+      const child = { class: type, filters, sort, groups: [] };
+      if (typeof type !== 'string' || !descendant(type, field.target, model) ||
+          (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > limits.maxLimit)) ||
+          (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) ||
+          !validFilters(child, filters, model, true) || !validSort(child, model) ||
+          (!field.many && (limit !== undefined || offset !== undefined || sort.length))) return;
+      const nested = visit(child, entry.select, depth + 1);
+      if (!nested) return;
+      result[alias] = { ...entry, select: nested };
+    }
+    return result;
+  }
+  return visit(state, state.select, 0);
+}
+
+export function validSelect(state, model) {
+  return !!selection(state, model);
+}
+
 const presence = (op) => op === 'missing' || op === 'present';
 const samePath = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+function validDateTime(text) {
+  const clock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/;
+  if (clock.test(text)) return true;
+  const [date, time, ...rest] = text.split('T');
+  if (rest.length || (time !== undefined && (date.length !== 10 || !clock.test(time)))) return false;
+  const full = date.startsWith('--') ? '2000-' + date.slice(2)
+    : date + (date.length === 4 ? '-01-01' : date.length === 7 ? '-01' : '');
+  if (!/^\d{4}-\d\d-\d\d$/.test(full)) return false;
+  const value = new Date(full);
+  return !Number.isNaN(value.getTime()) && value.toISOString().startsWith(full);
+}
+
+// Nested predicates from shared links have no value editor to catch malformed
+// arguments. Validate them before the browser sends the selection to the API.
+function validArguments({ kind }, { op, value, end }) {
+  if (presence(op)) return true;
+  if ((op === 'prefix' || op === 'contains') && !value) return false;
+  const numeric = kind === 'UInt' || kind === 'Link';
+  for (const text of end === undefined ? [value] : [value, end]) {
+    if (utf8.encode(text).length > 65536 || /\p{Cs}/u.test(text)) return false;
+    if (numeric && (!/^\d+$/.test(text) || BigInt(text) > 9223372036854775807n ||
+        (kind === 'Link' && !BigInt(text)))) return false;
+    if (kind === 'Bool' && !['true', 'false'].includes(text)) return false;
+    if (kind === 'Blob' && !/^(?:[\da-f]{2})*$/.test(text)) return false;
+    if (kind === 'Token' && (!text || /^\p{White_Space}|\p{White_Space}$/u.test(text))) return false;
+    if (kind === 'DateTime' && op !== 'prefix' && !validDateTime(text)) return false;
+  }
+  return end === undefined || (numeric ? BigInt(value) <= BigInt(end) : value <= end);
+}
+
 // A top-level leaf is an independent predicate. Inside a block, its entire
 // collection chain must be bound, with exactly one block per scope.
-function validFilters(state, filters, model) {
+function validFilters(state, filters, model, strict = false) {
   let count = 0;
   function valid(node, scopes) {
     if (!node || typeof node.field !== 'string' || Array.isArray(node)) return false;
@@ -218,7 +319,8 @@ function validFilters(state, filters, model) {
         (samePath(scopes, field.scopes) && (field.nullable || !presence(node.op)))) &&
       Object.keys(node).every((k) => ['field', 'op', 'value', 'end'].includes(k)) &&
       (presence(node.op) ? !('value' in node) : typeof node.value === 'string') &&
-      (node.op === 'range' ? typeof node.end === 'string' : !('end' in node))
+      (node.op === 'range' ? typeof node.end === 'string' : !('end' in node)) &&
+      (!strict || validArguments(field, node))
     );
   }
   return Array.isArray(filters) && filters.every((node) => valid(node, []));
@@ -339,12 +441,30 @@ export function openCollection(state, bucket, model) {
 
 const browseKeys = ['search', 'layout'];
 
+// JSON.parse silently overwrites duplicate aliases, even when the two keys
+// differ only in their escape spelling. Check the keys of each parsed object.
+function parseSelection(text, fail) {
+  const select = JSON.parse(text);
+  const stack = [];
+  for (const [token, key] of text.matchAll(/[{}]|("(?:[^"\\]|\\.)*")(?:\s*:)?/g)) {
+    if (token === '{') stack.push(new Set());
+    else if (token === '}') stack.pop();
+    else if (token.endsWith(':')) {
+      const name = JSON.parse(key);
+      if (stack.at(-1).has(name)) fail();
+      stack.at(-1).add(name);
+    }
+  }
+  return select;
+}
+
 export function hashFor(state, model) {
   const params = new URLSearchParams({ type: state.class });
   for (const key of browseKeys) if (state[key]) params.set(key, state[key]);
   if (state.filters.length) params.set('filters', JSON.stringify(state.filters));
   if (state.groups.length) params.set('groups', JSON.stringify(state.groups));
   if (state.sort.length) params.set('sort', JSON.stringify(state.sort));
+  if (state.select !== undefined) params.set('select', JSON.stringify(state.select));
   if (state.offset) params.set('page', String(state.offset / pageSize + 1));
   return '#?' + params;
 }
@@ -352,13 +472,13 @@ export function hashFor(state, model) {
 export function fromHash(hash, model) {
   if (!hash || hash === '#') return initial(model);
   const fail = () => {
-    throw Error('链接中的类别、筛选、分组或排序无效。');
+    throw Error('链接中的类别、筛选、分组、排序或字段选择无效。');
   };
   if (!hash.startsWith('#?')) fail();
   const params = new URLSearchParams(hash.slice(2));
   for (const key of params.keys()) {
     if (
-      !['type', 'filters', 'groups', 'sort', 'page', ...browseKeys].includes(key) ||
+      !['type', 'filters', 'groups', 'sort', 'page', 'select', ...browseKeys].includes(key) ||
       params.getAll(key).length !== 1
     )
       fail();
@@ -373,10 +493,14 @@ export function fromHash(hash, model) {
     !Number.isInteger(page)
   )
     fail();
-  const filters = JSON.parse(params.get('filters') ?? '[]');
-  const groups = JSON.parse(params.get('groups') ?? '[]');
-  const sort = JSON.parse(params.get('sort') ?? '[]');
+  const filters = parseSelection(params.get('filters') ?? '[]',fail);
+  const groups = parseSelection(params.get('groups') ?? '[]',fail);
+  const sort = parseSelection(params.get('sort') ?? '[]',fail);
   const state = { class: target.name, filters, groups, sort, offset: (page - 1) * pageSize };
+  if (params.has('select')) {
+    state.select = parseSelection(params.get('select'), fail);
+    if (!validSelect(state, model)) fail();
+  }
   for (const key of browseKeys) {
     if (!params.has(key)) continue;
     const value = params.get(key);
@@ -384,7 +508,7 @@ export function fromHash(hash, model) {
     state[key] = value;
   }
   if (
-    (state.layout && state.layout !== 'grid') ||
+    (state.layout && state.layout !== 'grid' && !(state.layout === 'table' && model.select)) ||
     (state.search &&
       (!/\P{White_Space}/u.test(state.search) || [...state.search].length > model.browse.maxSearch)) ||
     !validGroups(state, model) ||

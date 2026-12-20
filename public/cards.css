@@ -135,6 +135,20 @@
 .schema-detail { max-width:72ch; margin-inline:auto; padding-block:12px; }
 .schema-detail .schema-fields { gap:10px 16px; }
 .schema-detail .schema-value > .schema-fields { border-inline-start:2px solid var(--line); padding-inline-start:12px; }
+.schema-relations { margin-top:28px; overflow-wrap:anywhere; }
+.schema-relations h3 { font-size:16px; margin-bottom:8px; }
+.schema-relations details { border-top:1px solid var(--line); padding-block:10px; }
+.schema-relations summary { cursor:pointer; font-weight:600; }
+.relation-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:10px; font-size:13px; }
+.relation-controls select { max-width:100%; }
+.relation-controls.preferences label { display:flex; align-items:center; white-space:nowrap; gap:8px; flex:1 1 240px; min-width:0; }
+.relation-controls.preferences label:has(select[hidden]) { display:none; }
+.relation-controls.preferences select { flex:1; min-width:0; text-overflow:ellipsis; }
+.relation-controls .link { margin-inline-start:auto; }
+.relation-status { margin-top:8px; color:var(--muted); font-size:13px; }
+.schema-relations .entity-link { display:flex; align-items:baseline; gap:12px; padding-block:6px; color:var(--accent); text-decoration:none; }
+.schema-relations .entity-link:hover { text-decoration:underline; }
+.schema-relations .entity-link span { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
 .schema-face { justify-content:center; font-size:12px; overflow-wrap:anywhere; }
 .schema-face .schema-key { color:inherit; opacity:.72; }
 .schema-preview { display:flex; flex:none; align-items:baseline; gap:6px; justify-content:space-between; }

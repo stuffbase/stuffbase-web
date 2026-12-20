@@ -41,7 +41,7 @@ export function groupCard(group, ctx) {
     if (key != null && seen.has(key)) continue;
     if (key != null) seen.add(key);
     const view = views.resolve(sample.type, model);
-    tiles.push(view.face(sample, ctx, { compact: true }));
+    tiles.push(ctx.sampleFace ? ctx.sampleFace(sample,ctx) : view.face(sample, ctx, { compact: true }));
   }
 
   pick.append(compositeCover(tiles, ctx, { emptyIcon: 'group' }), axes, count);

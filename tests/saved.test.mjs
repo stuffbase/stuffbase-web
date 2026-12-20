@@ -1,0 +1,186 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { savedQueries } from '../public/saved.js';
+import { hashFor, initial, pageSize } from '../public/state.js';
+
+const model = {
+  savedQueries: true, limits: { filters: 2, sort: 2, groups: 2, depth: 2 }, browse: { maxSearch: 10 },
+  select: { aliasBytes: 128, nodes: 5, depth: 2, maxLimit: 100 },
+  classes: [{ name: 'Note', fields: [
+    { key: 'title', kind: 'Token', ops: ['eq'], sortable: true, groupable: true },
+    { key: 'author', kind: 'Link', target: 'Note', ops: [] },
+  ] }],
+};
+const base = initial(model);
+const saved = { id: 'one', name: '<b>读书</b>', layout: 'list', query: { class: 'Note' } };
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const event = { preventDefault() {} };
+
+// The public module has no browser/test dependencies. Exercise its injected
+// controls without loading the explorer or requiring a live saved-query file.
+function mount(t, api) {
+  function el(tag, className, textContent) {
+    return {
+      tag, className, textContent, children: [], elements: [],
+      setAttribute(k, v) { this[k] = v; }, removeAttribute(k) { delete this[k]; },
+      append(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } },
+      replaceChildren(...nodes) { this.children = []; this.append(...nodes); },
+      remove() { this.parent.children = this.parent.children.filter(n => n !== this); },
+      showModal() { this.open = true; }, close() { this.open = false; this.onclose(); },
+      select() {}, focus() {},
+    };
+  }
+  const body = el('body'), star = el('button'), section = el('section');
+  star.id = 'save-query';
+  section.id = 'saved-section';
+  const heading = el('h1', '', '笔记');
+  heading.id = 'heading';
+  body.append(section, star, heading);
+  const nodes = node => [node, ...node.children.flatMap(nodes)];
+  const get = id => nodes(body).find(node => node.id === id);
+  globalThis.document = { body, getElementById: get };
+  t.after(() => { delete globalThis.document; });
+  let state;
+  const visits = [], messages = [];
+  const ui = savedQueries({ model, el, api, href: state => hashFor(state, model), getState: () => state,
+    icon: () => el('svg'), navigate: next => visits.push(next), closeMenu() {}, tell: text => messages.push(text),
+    button: (text, onclick, cls) => Object.assign(el('button', cls, text), { onclick }) });
+  return { get, star, section, visits, messages, clear: ui.clear,
+    sync(next, reading) { state = next; ui.sync(state, reading); },
+    links: () => nodes(section).filter(node => node.tag === 'a'),
+    submit: () => get('saved-dialog').children[0].onsubmit(event),
+  };
+}
+
+test('requires explicit server capability, including before touching the DOM', () => {
+  for (const savedQueriesFlag of [undefined, false, 'true']) {
+    const ui = savedQueries({ model: { savedQueries: savedQueriesFlag }, api: assert.fail });
+    ui.sync(base);
+    ui.clear();
+  }
+});
+
+test('full link, defaults, ordered nested columns and exact query match, never a detail', async t => {
+  const select = { title: 'title', by: { field: 'author', select: { a: 'title', b: 'author' } } };
+  const query = { ...base, offset: pageSize, search: '书', select,
+    filters: [{ field: 'title', op: 'eq', value: '书' }], sort: [{ field: 'title', dir: 'asc' }] };
+  const state = { ...query, layout: 'table' };
+  const ui = mount(t, async () => ({ items: [saved, { ...saved, id: 'two', layout: 'table', query }] }));
+  ui.sync(base);
+  await tick();
+  const [first, second] = ui.links();
+  assert.equal(first['aria-current'], 'page');
+  assert.equal(first.children[0].textContent, saved.name);
+  assert.equal(second.href, hashFor(state, model));
+  second.onclick({ ctrlKey: true });
+  assert.deepEqual(ui.visits, []);
+  second.onclick(event);
+  assert.deepEqual(ui.visits, [state]);
+  ui.sync({ ...state, filters: [{ value: '书', op: 'eq', field: 'title' }] });
+  assert.equal(second['aria-current'], 'page');
+  assert.equal(ui.star['aria-pressed'], 'true');
+  for (const diff of [{ offset: 0 }, { layout: 'grid' }, { search: '报' }, { filters: [] }, { sort: [] },
+    { groups: ['title'] }, { select: { by: select.by, title: 'title' } },
+    { select: { ...select, by: { field: 'author', select: { b: 'author', a: 'title' } } } }]) {
+    ui.sync({ ...state, ...diff });
+    assert.equal(ui.star['aria-pressed'], 'false');
+    assert.equal(second['aria-current'], undefined);
+  }
+  ui.sync(state, true);
+  assert.equal(ui.star.hidden, true);
+  assert.equal(second['aria-current'], undefined);
+});
+
+test('invalid entries stay manageable but cannot navigate or match a default query', async t => {
+  const stale = [{ class: 'Gone' }, { filters: {} }, { sort: null }, { offset: 5 }, { offset: '0' },
+    { search: 'x'.repeat(11) }, { select: { missing: 'gone' } }, { filters: [{ field: 'gone' }] }, { item: '1' },
+    { filters: [{ field: 'title', op: 'eq', value: '书'.repeat(22000) }] }];
+  const items = stale.map((diff, i) => ({ ...saved, id: String(i), query: { ...base, ...diff } }));
+  const ui = mount(t, async () => ({ items }));
+  ui.sync(base);
+  await tick();
+  assert.equal(ui.get('saved-list').children.length, items.length);
+  assert.deepEqual(ui.links(), []);
+  assert.equal(ui.star['aria-pressed'], 'false');
+  ui.get('saved-list').children[0].children.at(-1).onclick();
+  assert.equal(ui.get('saved-name').value, saved.name);
+});
+
+test('named save, late reply after navigation, rename and explicit delete confirmation', async t => {
+  const posts = [];
+  const deferred = Promise.withResolvers();
+  const ui = mount(t, async (path, body) => {
+    assert.equal(path, 'saved');
+    if (!body) return { items: [] };
+    posts.push(body);
+    if (body.action === 'save') return deferred.promise;
+    return { items: body.action === 'delete' ? [] : [{ ...saved, name: body.name }] };
+  });
+  ui.sync(base);
+  await tick();
+  ui.star.onclick();
+  ui.get('saved-name').value = '  读书  ';
+  const saving = ui.submit();
+  await ui.submit();
+  assert.deepEqual(posts, [{ action: 'save', name: '读书', layout: 'list', query: base }]);
+  ui.sync({ ...base, layout: 'grid' });
+  deferred.resolve({ items: [saved] });
+  await saving;
+  assert.equal(ui.star['aria-pressed'], 'false');
+  ui.sync(base);
+  ui.star.onclick();
+  ui.get('saved-name').value = '新名称';
+  await ui.submit();
+  assert.deepEqual(posts[1], { action: 'rename', id: 'one', name: '新名称' });
+  ui.star.onclick();
+  ui.get('saved-remove').onclick();
+  ui.get('saved-cancel').onclick();
+  assert.equal(posts.length, 2);
+  ui.star.onclick();
+  ui.get('saved-remove').onclick();
+  assert.ok(ui.get('saved-confirm'));
+  await ui.submit();
+  assert.deepEqual(posts[2], { action: 'delete', id: 'one' });
+  assert.equal(ui.star['aria-pressed'], 'false');
+});
+
+test('failed load is retryable; invalid names and oversized queries never reach the server', async t => {
+  let calls = 0;
+  const ui = mount(t, async () => {
+    if (++calls === 1) throw Error('读取失败');
+    return { items: [] };
+  });
+  ui.sync(base);
+  await tick();
+  assert.equal(ui.star.disabled, true);
+  await ui.get('saved-list').children[0].children[0].onclick();
+  assert.equal(ui.star.disabled, false);
+  ui.star.onclick();
+  for (const name of [' ', 'x'.repeat(101), 'a\u0001b']) {
+    ui.get('saved-name').value = name;
+    await ui.submit();
+    assert.equal(ui.get('saved-dialog').open, true);
+  }
+  ui.sync({ ...base, filters: [{ field: 'title', op: 'eq', value: '书'.repeat(22000) }] });
+  ui.star.onclick();
+  assert.match(ui.messages.at(-1), /限制/);
+  assert.equal(calls, 2);
+});
+
+test('denial clears dialog and metadata; a pending response cannot restore them', async t => {
+  const deferred = Promise.withResolvers();
+  const ui = mount(t, (_, body) => body ? deferred.promise : { items: [saved] });
+  ui.sync(base);
+  await tick();
+  ui.star.onclick();
+  const pending = ui.submit();
+  ui.clear();
+  deferred.resolve({ items: [saved] });
+  await pending;
+  ui.sync(base);
+  assert.equal(ui.get('saved-dialog'), undefined);
+  assert.equal(ui.section.children.length, 0);
+  assert.equal(ui.star.title, '');
+  assert.equal(ui.star.hidden, true);
+  assert.deepEqual(ui.messages, []);
+});

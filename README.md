@@ -17,6 +17,22 @@ Open the printed URL. The [example](https://github.com/stuffbase/stuffbase/tree/
 
 ![Grouping tools by room](docs/workshop.png)
 
+## One query, several views
+
+Choose a type in **筛选 → 类型**. In **字段** (display fields), select scalars, link IDs or counts, or expand a link in either direction to pick related fields. **路径** follows a single link without returning the object. The table view offers clickable sort headers and value filters. Switching type removes incompatible paths; if no chosen fields survive, only identity remains. Use browser Back to undo a drill. A shared URL that no longer validates fails rather than silently dropping filters.
+
+![Saved query with a nested table](docs/saved.png)
+
+When the server advertises `savedQueries`, the title star saves the query to the host's [separate query store](https://github.com/stuffbase/stuffbase/blob/main/docs/saved.md). Select a name in the left rail to run it again. Changes are not autosaved. A filled star manages the existing query. Search, filters, groups, ordered nested selection, sorting, page and layout are encoded in the URL fragment regardless of whether the query is saved. Never share a link containing sensitive values with an untrusted recipient.
+
+## Follow incoming links
+
+Open **Technician #5**, then **反向引用 → Asset · owner**. Pick **Tool** to exclude cabinets, choose what to preview and sort the related records. Expand only the relationships you need. **查看全部** takes you to a regular filtered list. Filters and groups use the same direction and source-type controls, and you can sort by reverse counts. Servers without reverse metadata keep the classic field list.
+
+![Viewing only the tools owned by a technician](docs/relations.png)
+
+The explorer uses the existing read routes and the [structured selection protocol](https://github.com/stuffbase/stuffbase/blob/main/docs/relations.md). Deploy the complete `public/` directory, including the `fields`, `relations`, `table`, `saved` and `select` modules and stylesheets referenced by the HTML. A server with an older explicit asset allowlist must be updated before installing this frontend.
+
 ## Use it with another application
 
 Host `public/` at your application root. The default [entry point](public/start.js) needs no field names. The browser calls `GET /api/model`, `POST /api/query`, and `POST /api/get` on the same origin. Your server handles authentication and authorization. Query settings and selected IDs can appear in browser history.

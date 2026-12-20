@@ -1,4 +1,5 @@
 import { description, numberText } from './format.js';
+import { mountRelations } from './relations.js';
 
 // Shared composite multi-tile cover for group buckets and custom cards.
 export function compositeCover(tiles, ctx, { emptyIcon = 'group', list = false } = {}) {
@@ -213,6 +214,7 @@ const base = {
     const article = ctx.el('article', 'schema-detail');
     const type = ctx.names?.[item.type] || item.type;
     article.append(ctx.el('h2', '', `${type} #${item.id}`), body(item, labels, ctx));
+    mountRelations(article, item, ctx);
     return article;
   },
 };

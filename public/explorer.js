@@ -1,4 +1,8 @@
 import { mountShell } from './shell.js';
+import { openSelect } from './select.js';
+import { savedQueries } from './saved.js';
+import { createProjection, defaultSelect, sampleFace } from './table.js';
+import { fieldLabels, fieldPicker } from './fields.js';
 import {
   queryBody,
   validateModel as validateQueryModel,
@@ -36,6 +40,7 @@ async function readObject(ctx) {
   const article = views.resolve(item.type, model).detail(item, {}, ctx);
   article.dataset.id = route.id;
   detail.replaceChildren(article);
+  await article.relationsReady;
 }
 
 // Mount once on the shared HTML shell. All mutable query, history, and
@@ -62,16 +67,12 @@ export function createExplorer(options = {}) {
     missing: '为空',
     present: '有值',
   };
-  const fields = (key) => key.slice(key.indexOf('.') + 1);
-  function label(key) {
-    if (key.includes('>')) return key.split('>').map(label).join(' › ');
-    if (key === 'type') return '类型';
-    if (key === model.sizeKey) return '组内记录数';
-    if (fields(key).endsWith('.count')) return label(key.slice(0, -6)) + '数量';
-    return words[key] || words[fields(key)] || fields(key);
-  }
+  let label, filterPicker, groupPicker;
   const numeral = (n) => n.toLocaleString('zh-CN');
   const paths = {
+    star:'M12 3l2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z',
+    table:'M3 4h18v16H3zM3 9h18M3 14h18M9 9v11M15 9v11',
+    select:'M3 4h18v16H3zM9 4v16M15 4v16',
     list:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',
     grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     theme:'M20.7 14.3A9 9 0 0 1 9.7 3.3a9 9 0 1 0 11 11z',
@@ -111,11 +112,11 @@ export function createExplorer(options = {}) {
     node.onclick = action;
     return node;
   }
-  const panels = ['type', 'filter', 'group', 'sort'];
+  const panels = ['type', 'filter', 'group', 'sort', 'select'];
   for (const id of [...panels, 'menu', 'refresh', 'close-menu'])
     $(id).append(icon(id === 'close-menu' ? 'close' : id === 'type' ? 'arrow' : ['group','filter'].includes(id) ? 'plus' : id));
   $('sort-add').prepend(icon('plus'));
-  for (const [id,name] of Object.entries({ grid:'grid', list:'list', theme:'theme', 'search-go':'search',
+  for (const [id,name] of Object.entries({ grid:'grid', list:'list', table:'table', theme:'theme', 'search-go':'search',
     'clear-search':'close', 'prev-item':'arrow', 'next-item':'arrow', 'to-top':'up' }))
     $(id).append(icon(name));
   $('theme').onclick = () => $('theme').setAttribute('aria-pressed', String(document.documentElement.classList.toggle('night')));
@@ -129,7 +130,7 @@ export function createExplorer(options = {}) {
     request,
     suggestions;
   const collapsed = new Set();
-  let currentHash, workspace, feed;
+  let currentHash, workspace, feed, savedQueriesUI;
   let route, migrationNotices = [];
   let page;
   history.scrollRestoration = 'manual';
@@ -141,6 +142,7 @@ export function createExplorer(options = {}) {
   function deny() {
       denied = true;
       workspace?.clear();
+      savedQueriesUI?.clear();
       page?.leave();
       feed = null;
       request?.abort();
@@ -156,7 +158,7 @@ export function createExplorer(options = {}) {
         'result',
         'chips',
         'active-groups',
-        'ranges',
+        'select-editor',
         'member-scopes',
         'member-hint',
         'sort-rows',
@@ -176,7 +178,8 @@ export function createExplorer(options = {}) {
     const response = await fetch(`/api/${action}`, {
       method: body ? 'POST' : 'GET',
       body: JSON.stringify(body),
-      headers: body ? { 'Content-Type': 'application/json' } : {},
+      headers: body ? { 'Content-Type': 'application/json',
+        ...(action === 'saved' ? {'X-Stuffbase-Action':'saved'} : {}) } : {},
       signal,
       cache: 'no-store',
       credentials: 'same-origin',
@@ -191,6 +194,7 @@ export function createExplorer(options = {}) {
     if (response.status >= 500) throw Error('暂时无法连接资料库，请稍后重试。');
     const result = parseResponse(await response.text());
     if (response.status === 409) throw Error('资料库正忙，请稍后重试。');
+    if (action === 'saved' && !response.ok) throw Error('查询保存失败，请核对条件或重新加载。');
     if (response.status === 422) {
       const hint = {
         'too many combinations': '组合数量过多，请先缩小范围或减少分组字段。',
@@ -235,11 +239,24 @@ export function createExplorer(options = {}) {
         }
       }
       validateModel(model);
+      label = fieldLabels(model, names, words);
+      const controls = { $, el, icon, button, names, label, ownerLabel:options.ownerLabel, expandable,
+        fieldsAt: prefix => fieldsAt(state, prefix, model), fieldFor,
+        groups: () => state.groups, limit:model.limits.groups };
+      filterPicker = fieldPicker('field', { ...controls, enter:showFields, pick(f) {
+        $('field').value = f.key;
+        showCondition();
+      } });
+      groupPicker = fieldPicker('group', { ...controls,
+        enter:(prefix, child) => groupPicker.level(prefix, child), pick:toggleGroup });
       initial(model);
       views = (options.views ?? createViews()).bindModel(model);
       page = options.page?.({ model, el, icon, button, api, navigate, deny, remember, enterPage });
       workspace = (options.navigation ?? navigation)({ model, el, icon, names, navigate, closeMenu, home, initial,
         href: (s) => routeHash(s,null,model), getState: () => state });
+      $('table').hidden = $('select').hidden = !model.select;
+      savedQueriesUI = savedQueries({ model, el, button, icon, api, navigate, closeMenu,
+        href: s => routeHash(s,null,model), tell:workspace.tell, getState:() => state });
       $('connect').hidden = true;
       $('shell').hidden = false;
       restore();
@@ -290,8 +307,13 @@ export function createExplorer(options = {}) {
           '',
           () => {
             panel(null);
-            if (page?.active || route || !state || state.class !== node.name)
-              navigate(choose(state || initial(model), node, model), { keepMenu:true });
+            if (page?.active || route || !state || state.class !== node.name) {
+              const next = choose(state || initial(model), node, model);
+              const removed = Object.keys(state?.select ?? {}).length - Object.keys(next.select ?? {}).length;
+              navigate(next, { keepMenu:true });
+              if (removed > 0) workspace.tell(Object.keys(next.select ?? {}).length
+                ? `已移除 ${removed} 个不兼容的显示字段` : '所选字段不适用于此类型，目前仅显示编号');
+            }
             $('type').focus();
           },
           'pick',
@@ -299,7 +321,7 @@ export function createExplorer(options = {}) {
         pick.title = title;
         pick.dataset.class = node.name;
         pick.append(icon(node.name), el('span', '', title));
-        if (!page?.active && node.name === state.class) {
+        if (!page?.active && node.name === state?.class) {
           pick.setAttribute('aria-current', 'true');
           bar.classList.add('active');
         }
@@ -356,6 +378,7 @@ export function createExplorer(options = {}) {
     $('filter-section').hidden = false;
     $('filter-section').classList.toggle('reading', open);
     $('show-results').textContent = '查看结果';
+    savedQueriesUI.sync(state, open);
     document.querySelector('.actions').hidden = open;
     for (const id of ['panels','summary','result','paginator']) $(id).hidden = open;
     if (open) {
@@ -388,66 +411,28 @@ export function createExplorer(options = {}) {
     drawTree();
     return ctl.signal;
   }
-  // A drill appends whole predicates. Keep only the previous query shape and
-  // prefix length in browser history, never sample records or duplicated values.
-  let ranges = [];
+  // The query is the destination. The browser history is the only trail.
   function enterRange(group) {
-    const next = openCollection(state,group,model);
-    const { groups, sort, layout, offset } = state;
-    const step = { groups, sort, layout, offset, length:state.filters.length };
-    navigate(next, { trail:[...ranges,step] });
+    navigate(openCollection(state,group,model));
   }
-  function rangeState(step) {
-    const { length, ...shape } = step;
-    return { ...state, ...shape, filters:state.filters.slice(0,length) };
-  }
-  function returnRange(index, keepMenu = false) {
-    navigate(rangeState(ranges[index]), { trail:ranges.slice(0,index), keepMenu });
-  }
-  function drawRanges(labels = {}) {
-    const box = $('ranges');
-    box.replaceChildren();
-    $('undo-range').hidden = !ranges.length || !!route;
-    if (route || !ranges.length) return;
-    function describe(f) {
-      if (f.member) return f.member.map(describe).join(' · ');
-      const field = fieldFor(f.field);
-      const value = description(field,f);
-      if (!value) return `${label(f.field)} ${operators[f.op]}`;
-      if (field?.kind === 'DateTime') return value;
-      const name = field?.kind === 'Link' && labels[f.value];
-      return `${label(f.field)}：${name || value}`;
-    }
-    const root = workspace.titleFor(rangeState(ranges[0]));
-    $('heading').textContent = root;
-    const back = button(root, () => returnRange(0), 'link');
-    back.setAttribute('aria-label', `返回${root}`);
-    box.append(back);
-    ranges.forEach((step,i) => {
-      const end = ranges[i+1]?.length ?? state.filters.length;
-      const title = state.filters.slice(step.length,end).map(describe).join(' · ') || '当前范围';
-      box.append(icon('arrow'), i+1 === ranges.length ? el('span','',title) : button(title, () => returnRange(i+1), 'link'));
-    });
-  }
-  $('undo-range').onclick = () => returnRange(ranges.length-1,true);
 
-  function navigate(next, { replace = false, keepPanel = false, keepMenu = false, fromHistory = false, item, trail, notices = [] } = {}) {
+  function navigate(next, { replace = false, keepPanel = false, keepMenu = false, fromHistory = false, item, notices = [] } = {}) {
     if (denied) return;
+    if (next.layout === 'table' && next.select === undefined)
+      next = { ...next, select:defaultSelect(next,model) };
     const hash = routeHash(next, item, model);
     if (!fromHistory && !replace && currentHash === hash) return;
     if (!fromHistory) remember();
-    const sameScope = state && next.class === state.class && next.filters === state.filters && next.search === state.search;
-    ranges = fromHistory ? history.state?.ranges || [] : trail ?? (sameScope ? ranges : []);
     if (location.hash !== hash) {
       const prev = history.state;
       const info = item && !fromHistory
         ? { depth: route ? (prev?.depth || 0) + 1 : 1, fromList: !page?.active && (!route || !!prev?.fromList),
             ...page?.origin(prev) }
         : null;
-      const entry = replace && item && route ? prev : info;
-      history[replace ? 'replaceState' : 'pushState']({ ...entry, ranges }, '', hash);
+      const entry = replace && item && route ? { ...prev, y: 0 } : info;
+      history[replace ? 'replaceState' : 'pushState'](entry, '', hash);
     }
-    const returning = fromHistory && !item && route && !route.via && feed?.hash === routeHash(state,null,model)
+    const returning = options.continuous && fromHistory && !item && route && !route.via && feed?.hash === routeHash(state,null,model)
       && feed.cursorId && state.offset !== next.offset;
     if (returning && hash === feed.origin) {
       // The reader can step backwards past the first item of a page bookmark.
@@ -456,7 +441,7 @@ export function createExplorer(options = {}) {
     }
     currentHash = location.hash;
     const changed = state?.class !== next.class || !!route || !!page?.active;
-    if (item && !route && feed?.loaded > pageSize && !feed.grouped &&
+    if (item && !route && !state?.select && feed?.loaded > pageSize && !feed.grouped &&
         feed.hash === routeHash(state, null, model)) {
       // Retain only the most recent deep list, detached. Abort removes its
       // object URLs. Never restore it until a fresh, authenticated query passes.
@@ -475,10 +460,9 @@ export function createExplorer(options = {}) {
     if (changed || fromHistory) showClass(selected());
     const saved = fromHistory ? history.state : null;
     workspace.sync(state, !!route);
-    drawRanges();
     const resume = !item && fromHistory && feed?.cursorId && feed.hash === routeHash(state,null,model) ? feed : null;
     const resumeId = resume?.cursorId;
-    const restoreCount = Math.max(saved?.loaded || 0, resume ? resume.start - state.offset + resume.ids.indexOf(resumeId) + 1 : 0);
+    const restoreCount = options.continuous ? Math.max(saved?.loaded || 0, resume ? resume.start - state.offset + resume.ids.indexOf(resumeId) + 1 : 0) : 0;
     const done = route ? showItem(saved) : query(layoutOnly ? feed?.loaded : restoreCount, fromHistory && feed?.list ? feed : null);
     const expected = currentHash;
     if (fromHistory) done.then(() => {
@@ -497,6 +481,8 @@ export function createExplorer(options = {}) {
   $('back-item').onclick = () => history.back();
   $('back-list').onclick = () => {
     if (page?.back()) return;
+    if (!options.continuous && feed && feed.origin !== feed.hash && !route.via)
+      return navigate(state, {replace:true,fromHistory:true});
     if (feed?.fromReload && feed.cursorId && !route.via) {
       // Back after a full reload can restore a different browser document.
       // Return to the containing page without replaying hundreds of batches.
@@ -541,6 +527,16 @@ export function createExplorer(options = {}) {
         metadata: feed?.hash === routeHash(state,null,model) ? feed.metadata : undefined,
         turn: (dir) => $(dir < 0 ? 'prev-item' : 'next-item').click(),
         signal: ctl.signal, detail, notice: $('detail-notice'), restorePages: saved?.pages,
+        restoreRelations: route.relations,
+        rememberRelations: () => {
+          if (ctl.signal.aborted || !route || location.hash !== currentHash) return;
+          const relations = [...detail.querySelectorAll('.schema-relations details[open][data-key]')]
+            .map(n => [n.dataset.key, { offset:n.dataset.offset, preview:n.dataset.preview,
+              explicitPreview:n.dataset.explicitPreview, order:n.dataset.order }]);
+          route = { ...route, relations };
+          currentHash = routeHash(state,route,model);
+          history.replaceState({ ...history.state, y:scrollY }, '', currentHash);
+        },
         heading(type) {
           $('heading').textContent = names[type] || type;
           document.title = `${brand} · ${names[type] || type}`;
@@ -581,11 +577,10 @@ export function createExplorer(options = {}) {
       reading(false);
       $('filter-section').hidden = $('group-section').hidden = true;
       syncControls();
-      $('ranges').replaceChildren();
       $('heading').textContent = '链接无效';
       for (const id of ['tree', 'chips', 'active-groups', 'result', 'dimension', 'paginator']) $(id).replaceChildren();
       for (const id of [...panels, 'refresh']) $(id).disabled = true;
-      $('count').textContent = '无法恢复地址中的类别、筛选、分组、排序或详情。';
+      $('count').textContent = '无法恢复地址中的类型、筛选、分组、显示字段、排序或详情。';
       $('result').append(button('返回记录', () => navigate(home(model)), 'link'));
     }
   }
@@ -600,8 +595,8 @@ export function createExplorer(options = {}) {
     }
     drawTree();
     filterFields('');
-    groupPrefix = '';
     $('refresh').disabled = false;
+    $('select').disabled = !model.select;
     $('group').disabled = !target.fields.some((f) => f.groupable || expandable(f));
   }
 
@@ -612,7 +607,20 @@ export function createExplorer(options = {}) {
   const canExpandSort = () => !state.groups.length && selected().fields.some((f) => expandable(f) && !f.many);
   function pathOptions(prefix, accept, sorting = false) {
     const fields = fieldsAt(state, prefix, model);
-    const options = fields.filter(accept).map((f) => fieldOption(f.key));
+    const options = [], counts = new Map();
+    for (const f of fields.filter(accept)) {
+      if (!sorting || !f.reverse) options.push(fieldOption(f.key));
+      else {
+        const { field, declared } = f.reverse;
+        if (!counts.has(field)) {
+          const group = el('optgroup');
+          group.label = `反向数量 · ${names[declared] || declared}.${label(field)}`;
+          counts.set(field, group);
+          options.push(group);
+        }
+        counts.get(field).append(fieldOption(f.key));
+      }
+    }
     if (prefix) {
       const parent = parentPath(prefix);
       options.push(new Option('↩ 返回根字段', '>'));
@@ -633,68 +641,17 @@ export function createExplorer(options = {}) {
     configureField();
   }
 
-  let groupPrefix;
-  function groupLevel(prefix) {
-    $('group-search').value = '';
-    groupPrefix = prefix;
-    drawGroup();
-    $('group-fields').querySelector('.axis:enabled, .expand')?.focus();
-  }
-  function drawGroup() {
-    const path = $('group-path');
-    path.replaceChildren();
-    if (groupPrefix) {
-      const steps = groupPrefix.split('>');
-      for (let i = 0; i <= steps.length; i++) {
-        const prefix = steps.slice(0, i).join('>');
-        const crumb = button(i ? label(steps[i - 1]) : '根字段', () => groupLevel(prefix), 'link');
-        crumb.value = prefix;
-        if (i) path.append(icon('arrow'));
-        if (prefix === groupPrefix) crumb.setAttribute('aria-current', 'location');
-        path.append(crumb);
-      }
-    }
-    const holder = $('group-fields');
-    holder.replaceChildren();
-    const fields = fieldsAt(state, groupPrefix, model);
-    const elsewhere = state.groups.filter((key) => parentPath(key) !== groupPrefix);
-    const axes = fields.filter((f) => f.groupable).sort((a, b) => a.continuous - b.continuous);
-    for (const f of [...axes, ...elsewhere.map(fieldFor)]) {
-      const active = state.groups.includes(f.key);
-      const option = button(
-        label(f.key),
-        () => {
-          const groups = active ? state.groups.filter((k) => k !== f.key) : [...state.groups, f.key];
-          // Keep direct fields in model order, recursive paths in stable key order.
-          const root = selected().fields.map((item) => item.key);
-          const rank = (key) => (key.includes('>') ? root.length : root.indexOf(key));
-          groups.sort(
-            (a, b) =>
-              fieldFor(a).continuous - fieldFor(b).continuous ||
-              rank(a) - rank(b) ||
-              a.localeCompare(b, 'en'),
-          );
-          navigate(setGroups(state, groups, model), { keepPanel: true, keepMenu: true });
-          const buttons = [...holder.querySelectorAll('button:enabled')];
-          (buttons.find((b) => b.value === f.key) ?? buttons[0])?.focus();
-        },
-        'axis',
-      );
-      option.value = f.key;
-      option.setAttribute('aria-pressed', String(active));
-      option.disabled = !active && state.groups.length >= model.limits.groups;
-      option.title = option.disabled ? `最多选择 ${model.limits.groups} 个字段` : label(f.key);
-      option.append(el('small', '', active ? '✓ 已选择' : f.continuous ? '自动分段' : '按值'));
-      holder.append(option);
-    }
-    for (const f of fields.filter(expandable)) {
-      const next = button(`展开${label(f.key.split('>').at(-1))}`, () => groupLevel(f.key), 'expand');
-      next.value = f.key;
-      next.title = label(f.key);
-      next.append(icon('arrow'));
-      holder.append(next);
-    }
-    searchButtons('group-fields', 'group-search');
+  function toggleGroup(f) {
+    const active = state.groups.includes(f.key);
+    const groups = active ? state.groups.filter(k => k !== f.key) : [...state.groups, f.key];
+    // Keep direct fields in model order, recursive paths in stable key order.
+    const root = selected().fields.map(item => item.key);
+    const rank = key => key.includes('>') ? root.length : root.indexOf(key);
+    groups.sort((a,b) => fieldFor(a).continuous - fieldFor(b).continuous ||
+      rank(a) - rank(b) || a.localeCompare(b, 'en'));
+    navigate(setGroups(state, groups, model), { keepPanel:true, keepMenu:true });
+    const buttons = [...$('group-fields').querySelectorAll('button:enabled')];
+    (buttons.find(b => b.value === f.key) ?? buttons[0] ?? $('group-search')).focus();
   }
   function drawActiveGroups() {
     const box = $('active-groups');
@@ -717,10 +674,12 @@ export function createExplorer(options = {}) {
     if ($('sort-panel').hidden) $('sort-rows').replaceChildren();
     drawActiveGroups();
     if (!state) return;
+    $('select').classList.toggle('used', !!state.select);
+    $('select').title = state.select ? `显示字段：${Object.keys(state.select).map(k=>label(state.select[k].field ?? state.select[k])).join('、') || '仅 ID'}` : '显示字段';
     $('filter').disabled = !selected().fields.some(f => f.ops.length || expandable(f)) || fCount >= model.limits.filters;
     $('sort').disabled = !sortKeys(state, model).length && !canExpandSort();
     if (!$('sort-panel').hidden) drawSort();
-    drawGroup();
+    if (!$('group-panel').hidden) groupPicker.draw();
   }
   $('ungroup').onclick = () => {
     navigate(setGroups(state, [], model), { keepPanel: true, keepMenu: true });
@@ -828,11 +787,6 @@ export function createExplorer(options = {}) {
   $('unsort').onclick = () => changeSort([]);
 
   let activePanel, editing;
-  function searchButtons(holder, search) {
-    const term = $(search).value.trim().toLowerCase();
-    for (const node of $(holder).children) node.hidden = !node.textContent.toLowerCase().includes(term);
-  }
-  $('group-search').oninput = () => searchButtons('group-fields', 'group-search');
   $('type-search').oninput = () => {
     const term = $('type-search').value.trim().toLowerCase();
     if (term) collapsed.clear();
@@ -840,38 +794,15 @@ export function createExplorer(options = {}) {
     for (const row of [...$('tree').querySelectorAll('li')].reverse())
       row.hidden = !row.textContent.toLowerCase().includes(term);
   };
-  function showFields(prefix = '') {
+  function showFields(prefix = '', preferred) {
     resetChoices();
     $('field-picker').hidden = false;
     $('condition').hidden = $('field-back').hidden = true;
-    $('filter-caption').textContent = prefix ? label(prefix) : '添加筛选';
-    $('field-search').value = '';
+    $('filter-caption').textContent = '添加筛选';
     $('field').replaceChildren(...pathOptions(prefix, f => f.ops.length));
-    const list = $('field-list');
-    list.replaceChildren();
-    for (const opt of $('field').options) {
-      const pick = button(opt.text, () => {
-        $('field').value = opt.value;
-        $('field').onchange();
-      });
-      pick.value = opt.value;
-      if (opt.value.endsWith('>')) pick.className = 'reference';
-      else {
-        const owner = opt.value.split('>').at(-1).split('.')[0];
-        pick.append(el('small', '', options.ownerLabel?.(owner) || names[owner] || owner));
-      }
-      list.append(pick);
-    }
-    $('field-search').focus();
+    filterPicker.level(prefix, preferred);
   }
-  $('field-search').oninput = () => searchButtons('field-list', 'field-search');
-  $('field-search').onkeydown = e => {
-    if (e.key === 'Enter' && !e.isComposing) {
-      e.preventDefault();
-      $('field-list').querySelector('button:not([hidden])')?.click();
-    }
-  };
-  $('field-back').onclick = () => showFields(parentPath($('field').value));
+  $('field-back').onclick = () => showFields(parentPath($('field').value), $('field').value);
   function showCondition() {
     $('condition').hidden = false;
     $('field-picker').hidden = true;
@@ -882,6 +813,7 @@ export function createExplorer(options = {}) {
     ($('choice-panel').hidden ? $('operator') : $('choice-search')).focus();
   }
   function panel(id, memberPath, edit) {
+    if (id) $('feedback').hidden = true;
     activePanel = id;
     editing = edit;
     for (const name of panels) {
@@ -907,8 +839,7 @@ export function createExplorer(options = {}) {
       } else if (memberPath) showCondition();
       else showFields();
     } else if (id === 'group') {
-      groupLevel('');
-      $('group-search').focus();
+      groupPicker.level('');
     } else if (id === 'type') {
       $('type-search').value = '';
       drawTree();
@@ -916,6 +847,14 @@ export function createExplorer(options = {}) {
     } else if (id === 'sort') {
       drawSort();
       focusSort();
+    } else if (id === 'select') {
+      const close = () => { panel(null); $('select').focus(); };
+      openSelect({ container:$('select-editor'), state, model, el, button, icon, label, names, close,
+        apply(select) {
+          close();
+          navigate({ ...state, select, offset:0 });
+        } });
+      $('select-editor').querySelector('input[type=search]')?.focus();
     }
     if (id) $(id + '-panel').scrollTop = 0;
   }
@@ -1318,6 +1257,17 @@ export function createExplorer(options = {}) {
           if (current.signal.aborted) return;
           const item = res.items[absolute - start];
           if (!item) throw Error('范围已变化，请返回列表刷新。');
+          if (!options.continuous) {
+            const next = { ...state, offset:start };
+            feed.start = start;
+            feed.list = null;
+            feed.hash = routeHash(next,null,model);
+            feed.ids = res.items.map(o => String(o.id));
+            feed.total = res.total;
+            feed.metadata = new Set();
+            for (const row of res.items) options.track?.(feed.metadata,row,res);
+            return navigate(next,{ item:{id:String(item.id)},replace:true });
+          }
           if (direction < 0) {
             // A deep link starting on a later page can also move backwards.
             const next = { ...state, offset:start };
@@ -1363,6 +1313,22 @@ export function createExplorer(options = {}) {
 
   function cardContext(extras) {
     return { state, model, fieldFor, label, names, numeral, el, icon, button, anchor, views, ...extras,
+      sampleFace: state.select ? sampleFace : undefined,
+      sortBy(key) {
+        const current = state.sort.find(rule=>rule.field===key);
+        const sort = state.sort.filter(rule=>rule.field!==key);
+        if (current?.dir !== 'desc') sort.unshift({field:key,dir:current ? 'desc':'asc'});
+        try { navigate(setSort(state, sort, model)); }
+        catch { workspace.tell('当前分组或排序不支持此字段。'); }
+      },
+      filterBy(key,value) {
+        const field = fieldFor(key);
+        const op = field?.ops.includes('eq') ? 'eq' : 'contains';
+        if (!field?.ops.includes(op) || new TextEncoder().encode(value).length > 65536)
+          return workspace.tell('该值不支持快捷筛选。');
+        try { navigate(refine(state, {field:key,op,value}, model, [])); }
+        catch { workspace.tell('筛选条件无效或过多。'); }
+      },
       open(group) {
         try { enterRange(group); }
         catch (error) { $('dimension').textContent = error.message; }
@@ -1395,7 +1361,7 @@ export function createExplorer(options = {}) {
     const text = current.loaded > pageSize ? `已显示 ${numeral(current.loaded)} 项` : `第 ${state.offset / pageSize + 1} 页`;
     nav.append(el('span','',text));
     if (current.loaded <= pageSize) nav.append(prev, next);
-    if (current.more) {
+    if (current.more && options.continuous) {
       const more = button('显示更多',load);
       more.id = 'more';
       nav.append(more);
@@ -1412,7 +1378,6 @@ export function createExplorer(options = {}) {
     const isTable = data.grouped && state.layout !== 'grid';
     const listClass = options.listClass?.(state);
     if (first) {
-      if (ranges.length) drawRanges(data.labels);
       $('flat')?.remove();
       current.grouped = data.grouped;
       current.total = data.total;
@@ -1436,9 +1401,15 @@ export function createExplorer(options = {}) {
         root.replaceChildren(empty);
         return;
       }
-      if (!isTable) root.append(el('ul',`library-cards is-${state.layout || 'list'}${data.grouped ? ' covers' : listClass ? ` ${listClass}` : ''}`));
+      if (!data.grouped && state.select) {
+        current.projection = createProjection(ctx);
+        root.append(current.projection.element);
+      } else if (!isTable) root.append(el('ul',`library-cards is-${state.layout || 'list'}${data.grouped ? ' covers' : listClass ? ` ${listClass}` : ''}`));
     }
-    if (isTable) {
+    if (current.projection) {
+      current.ids.push(...rows.map(row=>String(row.id)));
+      current.projection.append(rows);
+    } else if (isTable) {
       current.groups.push(...rows);
       root.replaceChildren(groupList({groups:current.groups},ctx));
     } else {
@@ -1512,7 +1483,7 @@ export function createExplorer(options = {}) {
           const data = await fetchPage(state, state.offset + current.loaded, signal);
           if (signal.aborted) return;
           if (state.offset && !current.loaded && !data.items?.length && !data.groups?.length)
-            return navigate({ ...state,offset:0 }, {replace:true});
+            return navigate({ ...state,offset:0 }, {replace:true,notices:['该页已无数据，已回到第一页。']});
           addPage(current,data);
           if (signal.aborted) return;
         } while (current.more && current.loaded < restoreCount);
@@ -1536,8 +1507,7 @@ export function createExplorer(options = {}) {
     await load();
   }
   $('refresh').onclick = () => {
-    if (state.offset) navigate({ ...state,offset:0 });
-    else query();
+    query();
   };
 
   return connect();

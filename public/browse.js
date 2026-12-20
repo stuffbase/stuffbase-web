@@ -10,6 +10,7 @@ export function routeHash(state, route, model, encode = hashFor) {
   const params = new URLSearchParams({ item: route.id });
   if (route.root && route.root !== state.class) params.set('root', route.root);
   if (route.via) params.set('via', route.via);
+  if (route.relations?.length) params.set('related', JSON.stringify(route.relations));
   return list + '&' + params;
 }
 
@@ -19,7 +20,8 @@ export function parseRoute(hash, model, decode = fromHash) {
   if (!params.has('item')) return { state: decode(hash, model) };
   const fail = () => { throw Error('详情链接无效。'); };
   const id = params.get('item'), via = params.get('via'), root = params.get('root');
-  for (const key of ['item', 'root', 'via']) {
+  const related = params.get('related');
+  for (const key of ['item', 'root', 'via', 'related']) {
     if (params.getAll(key).length > 1 || params.get(key) === '') fail();
     params.delete(key);
   }
@@ -29,7 +31,32 @@ export function parseRoute(hash, model, decode = fromHash) {
     const field = resolveField({ class: root || state.class }, via, model);
     if (field?.kind !== 'Link' || via.split('>').length > model.limits.depth) fail();
   }
-  return { state, route: { id, root, via } };
+  const route = { id, root, via };
+  if (related != null) {
+    const panels = JSON.parse(related);
+    if (!Array.isArray(panels) || !panels.length) fail();
+    const seen = new Set();
+    const links = new Map(model.classes.flatMap(c => c.fields.filter(f => f.reverse && f.kind === 'Link').map(f => [f.key,f])));
+    for (const pair of panels) {
+      if (!Array.isArray(pair) || pair.length !== 2) fail();
+      const [key, prefs] = pair;
+      if (!prefs || typeof prefs !== 'object' || Array.isArray(prefs) ||
+          Object.keys(prefs).some(k => !['offset','preview','order','explicitPreview'].includes(k)) ||
+          typeof prefs.offset !== 'string' || !/^(0|[1-9]\d*)$/.test(prefs.offset) ||
+          !Number.isSafeInteger(Number(prefs.offset)) || Number(prefs.offset) % 5 !== 0 ||
+          !['true','false'].includes(prefs.explicitPreview)) fail();
+      const field = links.get(key);
+      if (!field || seen.has(field.reverse.field)) fail();
+      seen.add(field.reverse.field);
+      const allowed = model.classes.find(c => c.name === field.target).fields.filter(f => !f.reverse && !f.many);
+      if (prefs.preview !== '' && !allowed.some(f => f.key === prefs.preview &&
+          ['Text','Token','UInt','DateTime','Bool'].includes(f.kind))) fail();
+      if (prefs.order !== '' && !allowed.some(f => f.sortable &&
+          [`desc:${f.key}`,`asc:${f.key}`].includes(prefs.order))) fail();
+    }
+    route.relations = panels;
+  }
+  return { state, route };
 }
 
 // Paths beyond the query depth still navigate as standalone links.
