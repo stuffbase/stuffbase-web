@@ -35,9 +35,9 @@ export function cell(part, ctx) {
 }
 
 export function groupList(data, ctx) {
-  const { state, names, label, el, button, icon, numeral } = ctx;
+  const { state, label, el, button, icon, numeral } = ctx;
   const axes = state.groups;
-  const countLabel = `${names[state.class] || state.class}数`;
+  const countLabel = '记录数';
   const list = el('div', 'bucket-list');
   list.dataset.axes = axes.length;
   const head = el('div', 'bucket-head');

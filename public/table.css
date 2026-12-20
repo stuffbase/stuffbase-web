@@ -1,13 +1,13 @@
 .projection {
-  min-width:0; max-width:100%; font-size:13px; font-variant-numeric:tabular-nums;
+  min-width:0; max-width:100%; font-size:var(--body); font-variant-numeric:tabular-nums;
   overflow-wrap:anywhere;
 }
-.projection .record-open { font-size:14px; font-weight:600; }
+.projection .record-open { font-size:var(--body); font-weight:600; }
 .projection-table .record-open::after { content:none; }
 .projection:not(.projection-table) .record-open::after { z-index:1; }
 .projection:not(.projection-table) .record :is(.projection-filter,.entity-link) { position:relative; z-index:2; }
 .projection :is(dt,.projection-null,.projection-total) { color:var(--muted); }
-.projection-values { display:grid; grid-template-columns:minmax(0,1fr); gap:3px; }
+.projection-values { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--xs); }
 .projection-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 6px; }
 .projection-line .entity-link { max-width:100%; }
 .projection button {
@@ -27,7 +27,7 @@
 .projection-table { overflow-x:auto; }
 .projection-table table { border-collapse:collapse; width:100%; text-align:left; }
 .projection-table .record { display:table-row; }
-.projection-table :is(th,td) { padding:9px 12px; vertical-align:top; min-width:9rem; }
+.projection-table :is(th,td) { padding:var(--sm) var(--md); vertical-align:top; min-width:9rem; }
 .projection-table th { font-weight:500; }
 .projection-table thead { color:var(--muted); border-bottom:1px solid var(--line); }
 .projection-table :is(th,td) > * { max-width:22rem; }
@@ -39,26 +39,29 @@
 .projection-list .record {
   grid-template-columns:minmax(8rem,22%) minmax(0,1fr); align-items:start; padding:14px 4px;
 }
-.projection dl { display:grid; grid-template-columns:fit-content(35%) minmax(0,1fr); gap:5px 12px; margin:0; }
-.projection dt { align-self:start; line-height:1.55; }
+.projection dl { display:grid; grid-template-columns:fit-content(35%) minmax(0,1fr); gap:var(--xs) var(--md); margin:0; }
+.projection dt { align-self:start; line-height:1.5; }
 .projection dd { margin:0; min-width:0; }
 .projection-grid {
-  display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr)); gap:14px; padding-block:16px;
+  display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr)); gap:var(--md); padding-block:16px;
 }
 .projection-grid .record { align-content:start; padding:14px; border:0; border-radius:10px; background:var(--rail); }
 .projection-list .record { border:0; padding-inline:var(--gap); gap:6px 16px; }
-.projection-list .record-open { font-size:15px; font-weight:550; }
+.projection-list .record-open { font-size:var(--title); font-weight:500; }
 .projection-list .projection-values { display:flex; flex-wrap:wrap; gap:3px 10px; align-items:baseline; }
 .projection-list .projection-line { min-width:0; }
-.projection-list .projection-total { font-size:12px; }
+.projection-list .projection-total { font-size:var(--meta); }
 .projection-list .projection-text { white-space:normal; }
 .projection-list .record:has(.record-open:active) { background:var(--tint); }
 .projection-list { margin-inline:calc(-1 * var(--gap)); max-width:none; }
 @container cards (width < 520px) {
-  .projection-list .record { grid-template-columns:minmax(0,1fr); gap:4px; padding-block:12px; font-size:14px; }
-  .projection-list dl { gap:3px 10px; }
-  .projection-list dt { font-size:13px; line-height:22px; }
+  .projection-list .record { grid-template-columns:minmax(0,1fr); gap:var(--xs); padding-block:12px; font-size:var(--body); }
+  .projection-list dl { gap:var(--xs) var(--sm); }
+  .projection-list dt { font-size:var(--meta); line-height:calc(var(--body) * 1.5); }
   .projection-table :is(th,td) { min-width:7rem; padding:8px; }
   .projection-table tr > th:first-child { position:sticky; left:0; z-index:1; min-width:6rem; width:6rem; max-width:6rem; background:var(--surface); box-shadow:1px 0 var(--line); }
-  .projection-table .record-open { font-size:13px; }
+  .projection-table .record-open { font-size:var(--body); }
+  .projection-table :is(.projection-sort,.record-open) { min-height:var(--control); display:flex; align-items:center; }
+  .projection-table thead th > span { display:flex; align-items:center; min-height:var(--control); }
+  .projection-table .projection-values { padding-block:var(--sm); }
 }

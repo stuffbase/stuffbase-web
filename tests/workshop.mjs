@@ -355,6 +355,20 @@ try {
   await phone.tap('.saved-toggle');
   assert.equal(await phone.locator('.saved-size').textContent(),'1');
   await touchShot('query');
+  // Touch panels must not pop the keyboard before the user chooses to type.
+  await phone.setViewportSize({width:320,height:640});
+  await phone.tap('#theme');
+  await phone.tap('#filter');
+  assert.equal(await phone.evaluate(()=>document.activeElement.tagName),'FORM');
+  await phone.tap('#field-list [value="Asset.location.room"]');
+  await phone.locator('#choices .choice').first().waitFor();
+  assert.notEqual(await phone.evaluate(()=>document.activeElement.tagName),'INPUT');
+  assert.ok(await phone.locator('#choices .choice').evaluateAll(items=>items.every(item=>item.getBoundingClientRect().height>=44)));
+  assert.equal(await phone.locator('#filter-panel').evaluate(n=>n.scrollWidth<=n.clientWidth),true);
+  await touchShot('choices');
+  await phone.tap('#filter-panel .editor-head .icon-only');
+  await phone.tap('#theme');
+  await phone.setViewportSize({width:390,height:844});
   await phone.fill('#search','T-01');
   await phone.press('#search','Enter');
   await phone.getByText('共 1 条记录 · T-01',{exact:true}).waitFor();
@@ -369,6 +383,7 @@ try {
   assert.equal(await phone.isVisible('#reader'),false);
   await phone.tap('#more-actions');
   await phone.tap('#sort');
+  assert.ok((await phone.locator('#sort-add').boundingBox()).height>=44);
   await phone.touchscreen.tap(45,92);
   assert.equal(await phone.isVisible('#sort-panel'),false);
   assert.equal(await phone.isVisible('#reader'),false);
@@ -411,6 +426,9 @@ try {
   await phone.tap('#menu');
   await phone.tap('#saved-list a');
   await phone.locator('.bucket').first().waitFor();
+  assert.equal(await phone.locator('.bucket-count').innerText(),'记录数');
+  const countRight = await phone.locator('.bucket-count,.bucket-list .number').evaluateAll(nodes=>nodes.map(n=>n.getBoundingClientRect().right));
+  assert.ok(Math.max(...countRight)-Math.min(...countRight)<1);
   await bounds();
   const columns = new URLSearchParams({type:'Tool',layout:'grid',select:JSON.stringify({code:'Asset.serial',owner:'Asset.owner'})});
   await phone.goto(url.href+'#?'+columns);

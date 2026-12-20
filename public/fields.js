@@ -91,7 +91,8 @@ export function fieldPicker(id, { $, el, icon, button, names, label, ownerLabel,
     }
     draw();
     search.closest('.flyout').scrollTop = 0;
-    search.focus({ preventScroll:true });
+    // A touch user should see the choices before deciding to type.
+    if (!matchMedia('(pointer: coarse)').matches) search.focus({ preventScroll:true });
   }
 
   function row(f, elsewhere = false) {

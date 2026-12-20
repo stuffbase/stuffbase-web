@@ -278,6 +278,7 @@ export function createExplorer(options = {}) {
   }
   $('retry').onclick = () => location.reload();
   const narrow = matchMedia('(max-width: 860px)');
+  const touch = matchMedia('(pointer: coarse)');
   $('menu').setAttribute('aria-expanded',String(!narrow.matches));
   // Reuse the same controls on both layouts. Compact screens have only
   // one foreground pane and one dismissible layer at a time.
@@ -868,7 +869,10 @@ export function createExplorer(options = {}) {
     $('filter-caption').textContent = label($('field').value);
     $('apply-filter').textContent = editing ? '更新筛选' : '添加筛选';
     configureField();
-    ($('choice-panel').hidden ? $('operator') : $('choice-search')).focus();
+    if (touch.matches) {
+      $('filter-panel').focus({preventScroll:true});
+      $('filter-panel').scrollTop = 0;
+    } else ($('choice-panel').hidden ? $('operator') : $('choice-search')).focus();
   }
   function panel(id, memberPath, edit) {
     if (id) $('feedback').hidden = true;
@@ -904,7 +908,7 @@ export function createExplorer(options = {}) {
     } else if (id === 'type') {
       $('type-search').value = '';
       drawTree();
-      $('type-search').focus();
+      if (!touch.matches) $('type-search').focus();
     } else if (id === 'sort') {
       drawSort();
       focusSort();
@@ -915,11 +919,16 @@ export function createExplorer(options = {}) {
           close();
           navigate({ ...state, select, offset:0 });
         } });
-      $('select-editor').querySelector('input[type=search]')?.focus();
+      if (!touch.matches) $('select-editor').querySelector('input[type=search]')?.focus();
     }
-    if (id) $(id + '-panel').scrollTop = 0;
+    if (id) {
+      const sheet = $(id + '-panel');
+      if (!sheet.contains(document.activeElement)) sheet.focus({preventScroll:true});
+      sheet.scrollTop = 0;
+    }
   }
   for (const name of panels) {
+    $(name + '-panel').tabIndex = -1;
     $(name).onclick = () => panel(activePanel === name ? null : name);
     // Keep the shield mounted until click, not just pointerdown. Otherwise
     // the tap that dismisses a sheet can also open a row underneath it.
