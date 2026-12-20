@@ -10,7 +10,7 @@ Serve the [public directory](public/) alongside three read-only endpoints. The b
 git clone https://github.com/stuffbase/stuffbase-web.git
 git clone https://github.com/stuffbase/stuffbase.git
 cd stuffbase
-cargo run --locked --example workshop
+cargo run --locked --features http --example workshop
 ```
 
 Open the printed URL. The [example](https://github.com/stuffbase/stuffbase/tree/main/examples/workshop) uses synthetic in-memory data. Select **Tool**, expand a list, follow a link, or group tools by room. Stop the server with Ctrl+C.
