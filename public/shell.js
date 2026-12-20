@@ -1,0 +1,151 @@
+// Static markup only. Never interpolate server data or application options here.
+export function mountShell(brand, icon) {
+  const template = document.createElement('template');
+  template.innerHTML = `
+    <main id="connect">
+      <div class="brand"><span data-brand></span></div>
+      <p id="connection-status" role="status">正在读取资料库…</p>
+      <button id="retry" class="primary" hidden>重新加载</button>
+    </main>
+    <div id="shell" hidden>
+      <aside id="sidebar">
+        <div class="brand">
+          <span data-brand></span><button
+            id="close-menu"
+            class="icon-only mobile"
+            aria-label="关闭侧栏"
+          ></button>
+        </div>
+        <div id="rail">
+          <nav id="main-links" aria-label="资料库"></nav>
+          <nav id="presets" aria-label="浏览资料"></nav>
+          <section id="filter-section" class="rail-section" aria-label="筛选">
+            <div class="rail-head">
+              <span class="rail-label">筛选</span>
+              <button id="undo-range" class="link" hidden>撤销范围</button>
+              <button id="unfilter" class="link" hidden>清除</button>
+              <button id="filter" class="icon-only" aria-label="添加筛选" title="添加筛选" aria-expanded="false" aria-controls="filter-panel"></button>
+            </div>
+            <button id="type" aria-expanded="false" aria-controls="type-panel">类型<strong id="type-name"></strong></button>
+            <div id="type-panel" class="flyout" role="dialog" aria-label="选择类型" hidden>
+              <div class="editor-head">选择类型</div>
+              <input id="type-search" type="search" placeholder="搜索类型…" aria-label="搜索类型" />
+              <nav id="tree" aria-label="类型树"></nav>
+            </div>
+            <div id="chips"></div>
+            <form id="filter-panel" class="flyout" role="dialog" aria-label="筛选条件" hidden>
+              <div class="editor-head"><button id="field-back" type="button" class="link" hidden>‹ 字段</button><strong id="filter-caption">添加筛选</strong></div>
+              <div id="field-picker">
+                <input id="field-search" type="search" placeholder="搜索字段…" aria-label="搜索字段" />
+                <div id="field-list"></div>
+              </div>
+              <select id="field" aria-label="字段" hidden></select>
+              <div id="condition" hidden>
+              <div id="member-scopes"></div>
+              <label>条件<select id="operator"></select></label>
+              <label id="bool-row" hidden>值<select id="bool"><option value="true">是</option><option value="false">否</option></select></label>
+              <label id="unit-row" hidden>单位<select id="unit"></select></label>
+              <small id="member-hint" role="status"></small>
+              <div id="choice-panel" hidden>
+                <div class="choice-head">
+                  <input id="choice-search" type="search" autocomplete="off" aria-label="搜索候选" placeholder="搜索候选" />
+                  <div id="choice-pages">
+                    <button id="choice-prev" type="button" class="icon-only" aria-label="上一页候选"></button>
+                    <button id="choice-next" type="button" class="icon-only" aria-label="下一页候选"></button>
+                  </div>
+                </div>
+                <span id="choice-status" role="status"></span>
+                <div id="choices" role="group" aria-label="点选即筛选"></div>
+              </div>
+              <button id="manual" type="button" class="link" hidden>手动输入精确值</button>
+              <label id="value-row"><span id="value-label">值</span><input id="value" autocomplete="off" required /></label>
+              <label id="end-row" hidden>上限<input id="end" autocomplete="off" /></label>
+              <button id="apply-filter" type="submit" class="primary">添加筛选</button>
+              </div>
+            </form>
+          </section>
+          <section id="group-section" class="rail-section" aria-label="分组">
+            <div class="rail-head">
+              <span class="rail-label">分组</span>
+              <button id="ungroup" class="link" hidden>清除</button>
+              <button id="group" class="icon-only" title="添加分组" aria-label="添加分组" aria-expanded="false" aria-controls="group-panel"></button>
+            </div>
+            <div id="active-groups"></div>
+            <div id="group-panel" class="flyout" role="dialog" aria-label="选择分组" hidden>
+              <div class="editor-head">分组依据</div>
+              <input id="group-search" type="search" placeholder="搜索分组字段…" aria-label="搜索分组字段" />
+              <div id="group-path"></div>
+              <div id="group-fields"></div>
+            </div>
+          </section>
+        </div>
+        <button class="mobile primary" id="show-results">查看结果</button>
+      </aside>
+      <button id="scrim" tabindex="-1" aria-label="收起侧栏"></button>
+      <main id="content">
+        <div id="topbar">
+          <button id="menu" class="icon-only" aria-label="筛选与类别" aria-controls="sidebar" aria-expanded="false"></button>
+          <form id="search-form" role="search">
+            <button type="submit" id="search-go" class="icon-only" aria-label="搜索"></button>
+            <input type="search" id="search" aria-label="搜索资料" placeholder="搜索资料" autocomplete="off" />
+            <button type="button" class="icon-only" aria-label="清空搜索" id="clear-search" hidden></button>
+          </form>
+          <button id="theme" class="icon-only" aria-label="切换深浅外观" title="切换深浅外观"></button>
+        </div>
+        <header>
+          <div class="heading">
+            <h1 id="heading"></h1>
+            <div id="ranges" aria-label="当前范围"></div>
+          </div>
+          <div class="actions">
+            <button id="sort" class="icon-only" aria-label="排序" aria-expanded="false" aria-controls="sort-panel"></button>
+            <div id="layouts" role="group" aria-label="展示方式"><button class="icon-only" id="grid" title="卡片视图" aria-label="卡片视图"></button><button class="icon-only" id="list" title="列表视图" aria-label="列表视图"></button></div>
+            <button id="refresh" class="icon-only" aria-label="刷新" title="从服务重新查询"></button>
+          </div>
+          <div id="detail-actions" hidden>
+            <button id="prev-item" class="icon-only" aria-label="上一条" title="上一条（←）" hidden></button>
+            <span id="item-position"></span>
+            <button id="next-item" class="icon-only" aria-label="下一条" title="下一条（→）" hidden></button>
+            <button id="back-item" hidden>上一级</button>
+            <button id="back-list">返回列表</button>
+          </div>
+        </header>
+        <div id="panels">
+          <div id="sort-panel" class="flyout" role="dialog" aria-label="排序" hidden>
+            <div class="group-heading editor-head">
+              <strong id="sort-heading"></strong>
+              <button id="unsort" class="link">清空排序</button>
+            </div>
+            <div id="sort-rows"></div>
+            <div class="sort-foot">
+              <button id="sort-add">添加排序</button>
+              <small id="sort-hint"></small>
+            </div>
+          </div>
+        </div>
+        <div id="notice-bar" role="status" hidden></div>
+        <div id="reader" hidden>
+          <div id="reader-context"></div>
+          <div id="detail-notice" role="status"></div>
+          <div id="detail"></div>
+        </div>
+        <div id="summary"><span id="count" role="status"></span><span id="dimension"></span></div>
+        <div id="result"></div>
+        <div id="paginator"></div>
+        <button id="to-top" class="icon-only" hidden aria-label="回到顶部"></button>
+      </main>
+      <div id="feedback" role="status" hidden></div>
+    </div>
+`;
+  for (const slot of template.content.querySelectorAll('[data-brand]')) {
+    slot.textContent = brand;
+    if (icon) {
+      const img = document.createElement('img');
+      img.src = icon;
+      img.alt = '';
+      img.width = img.height = 32;
+      slot.before(img);
+    }
+  }
+  document.body.append(template.content);
+}

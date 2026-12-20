@@ -1,0 +1,1544 @@
+import { mountShell } from './shell.js';
+import {
+  queryBody,
+  validateModel as validateQueryModel,
+  initial as initialQuery,
+  choose,
+  refine,
+  hierarchy,
+  pageSize,
+  parseResponse,
+  setFilters,
+  setGroups,
+  fieldsAt,
+  resolveField,
+  filterCount,
+  memberContexts,
+  removeFilter,
+  sortKeys,
+  setSort,
+  openCollection,
+} from './state.js';
+import { linkedRoute, parseRoute as parse, routeHash as encode, tokenTarget, withToken } from './browse.js';
+import { createViews } from './render.js';
+import { description as describeFilter } from './format.js';
+import { navigation } from './navigation.js';
+import { groupList } from './buckets.js';
+import { recordCard, groupCard, recordHeader } from './cards.js';
+
+async function readObject(ctx) {
+  const { api, signal, route, model, views, detail } = ctx;
+  const [item] = await api('get', [route.id], signal);
+  if (signal.aborted) return;
+  if (!item || String(item.id) !== route.id || !model.classes.some(c => c.name === item.type && !c.abstract))
+    throw Error('没有找到这条记录。');
+  ctx.heading(item.type);
+  const article = views.resolve(item.type, model).detail(item, {}, ctx);
+  article.dataset.id = route.id;
+  detail.replaceChildren(article);
+}
+
+// Mount once on the shared HTML shell. All mutable query, history, and
+// request state belongs to this instance, not to the imported module.
+export function createExplorer(options = {}) {
+  const {
+    brand = '数据浏览器',
+    initial = initialQuery, home = initial, validateModel = validateQueryModel,
+    routeHash = encode, parseRoute = parse, readItem = readObject,
+  } = options;
+  mountShell(brand, options.brandIcon);
+  const names = Object.assign(Object.create(null), options.names);
+  const words = Object.assign(Object.create(null), options.words);
+  let views;
+  const description = (field, filter) => describeFilter(field, filter, views);
+  const $ = (id) => document.getElementById(id);
+  const operators = {
+    eq: '等于',
+    contains: '包含',
+    prefix: '开头是',
+    gte: '大于等于',
+    lte: '小于等于',
+    range: '介于',
+    missing: '为空',
+    present: '有值',
+  };
+  const fields = (key) => key.slice(key.indexOf('.') + 1);
+  function label(key) {
+    if (key.includes('>')) return key.split('>').map(label).join(' › ');
+    if (key === 'type') return '类型';
+    if (key === model.sizeKey) return '组内记录数';
+    if (fields(key).endsWith('.count')) return label(key.slice(0, -6)) + '数量';
+    return words[key] || words[fields(key)] || fields(key);
+  }
+  const numeral = (n) => n.toLocaleString('zh-CN');
+  const paths = {
+    list:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',
+    grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    theme:'M20.7 14.3A9 9 0 0 1 9.7 3.3a9 9 0 1 0 11 11z',
+    search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
+    filter: 'M3 5h18M6 12h12M9 19h6',
+    group: 'M3 7 12 3l9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
+    sort: 'M7 20V4m-4 4 4-4 4 4m6-4v16m-4-4 4 4 4-4',
+    up: 'M12 19V5m-6 6 6-6 6 6',
+    down: 'M12 5v14m-6-6 6 6 6-6',
+    plus: 'M5 12h14M12 5v14',
+    arrow: 'm9 6 6 6-6 6',
+    close: 'm6 6 12 12M18 6 6 18',
+    menu: 'M3 5h18M3 12h18M3 19h18',
+    refresh: 'M20 11a8 8 0 1 0-2 6M20 4v7h-7',
+    object: 'M4 4h16v16H4zM8 9h8m-8 5h5',
+    ...options.icons,
+  };
+
+  function el(tag, cls = '', text = '') {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    node.textContent = text;
+    return node;
+  }
+  function icon(name) {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+    const path = document.createElementNS(svg.namespaceURI, 'path');
+    path.setAttribute('d', Object.hasOwn(paths, name) ? paths[name] : paths.object);
+    svg.append(path);
+    return svg;
+  }
+  function button(text, action, cls = '') {
+    const node = el('button', cls, text);
+    node.type = 'button';
+    node.onclick = action;
+    return node;
+  }
+  const panels = ['type', 'filter', 'group', 'sort'];
+  for (const id of [...panels, 'menu', 'refresh', 'close-menu'])
+    $(id).append(icon(id === 'close-menu' ? 'close' : id === 'type' ? 'arrow' : ['group','filter'].includes(id) ? 'plus' : id));
+  $('sort-add').prepend(icon('plus'));
+  for (const [id,name] of Object.entries({ grid:'grid', list:'list', theme:'theme', 'search-go':'search',
+    'clear-search':'close', 'prev-item':'arrow', 'next-item':'arrow', 'to-top':'up' }))
+    $(id).append(icon(name));
+  $('theme').onclick = () => $('theme').setAttribute('aria-pressed', String(document.documentElement.classList.toggle('night')));
+  $('to-top').onclick = () => window.scrollTo(0,0);
+  window.addEventListener('scroll', () => { $('to-top').hidden = scrollY < innerHeight; }, {passive:true});
+  for (const id of ['choice-prev', 'choice-next']) $(id).append(icon('arrow'));
+
+  let model,
+    classes,
+    state,
+    request,
+    suggestions;
+  const collapsed = new Set();
+  let currentHash, workspace, feed;
+  let route, migrationNotices = [];
+  let page;
+  history.scrollRestoration = 'manual';
+  let denied = false;
+  const selected = () => classes.find((c) => c.name === state.class);
+  const fieldFor = (key) => resolveField(state, key, model);
+  const currentField = () => fieldFor($('field').value);
+
+  function deny() {
+      denied = true;
+      workspace?.clear();
+      page?.leave();
+      feed = null;
+      request?.abort();
+      resetChoices();
+      $('shell').hidden = true;
+      $('connect').hidden = false;
+      document.title = `${brand} · 浏览`;
+      for (const id of [
+        'detail',
+        'reader-context',
+        'detail-notice',
+        'notice-bar',
+        'result',
+        'chips',
+        'active-groups',
+        'ranges',
+        'member-scopes',
+        'member-hint',
+        'sort-rows',
+        'count',
+        'dimension',
+        'paginator',
+      ])
+        $(id).replaceChildren();
+      $('notice-bar').hidden = true;
+      $('filter-panel').reset();
+      chosenValue = undefined;
+      $('connection-status').textContent = '访问已失效或被拒绝，请重新加载页面。';
+      $('retry').hidden = false;
+  }
+
+  async function api(action, body, signal) {
+    const response = await fetch(`/api/${action}`, {
+      method: body ? 'POST' : 'GET',
+      body: JSON.stringify(body),
+      headers: body ? { 'Content-Type': 'application/json' } : {},
+      signal,
+      cache: 'no-store',
+      credentials: 'same-origin',
+      redirect: 'error',
+    });
+    if (response.status === 401 || response.status === 403) {
+      deny();
+      throw Error($('connection-status').textContent);
+    }
+    if (action === 'get' && [404, 422].includes(response.status))
+      throw Error('找不到这条记录，可能已移除。');
+    if (response.status >= 500) throw Error('暂时无法连接资料库，请稍后重试。');
+    const result = parseResponse(await response.text());
+    if (response.status === 409) throw Error('资料库正忙，请稍后重试。');
+    if (response.status === 422) {
+      const hint = {
+        'too many combinations': '组合数量过多，请先缩小范围或减少分组字段。',
+        'filter argument too long': '筛选值过长，请缩短至每个值不超过 65,536 字节（UTF-8）。',
+        'invalid choice request': '候选查询已失效，请重新加载页面。',
+        'too many sort fields': '排序字段过多，请移除部分排序。',
+        'invalid sort': '排序已失效，请清空排序后重新选择。',
+        'group value too long': '该字段的值过长，请缩小范围或换一个字段。',
+        'too many filters': '筛选条件过多，请移除部分筛选或分组。',
+        'invalid DateTime': '请检查日期格式，例如 2025-10 或 2025-10-01。',
+        'invalid Token': '精确值不能为空，也不能以空白字符开头或结尾。',
+        'invalid range': '区间上限不能小于下限。',
+      };
+      throw Error(hint[result.error] || '查询未通过校验。请核对字段、条件、分组和排序。');
+    }
+    if (!response.ok) throw Error(result.error || `请求失败 (${response.status})`);
+    return result;
+  }
+
+  async function connect() {
+    try {
+      model = await api('model');
+      classes = model?.classes;
+      if (
+        !Array.isArray(classes) ||
+        classes.some(
+          (c) =>
+            typeof c?.name !== 'string' ||
+            !Array.isArray(c.fields) ||
+            c.fields.some((f) => typeof f?.key !== 'string' || !Array.isArray(f.ops)),
+        )
+      )
+        throw Error('资料库返回的类别或字段信息不完整，请重新加载页面。');
+      const parents = new Map(classes.map((c) => [c.name, c.parent]));
+      if (parents.size !== classes.length) throw Error('资料库返回的类别名称重复，请重新加载页面。');
+      for (const c of classes) {
+        const seen = new Set();
+        for (let name = c.name; name != null; name = parents.get(name)) {
+          if (!parents.has(name) || seen.has(name))
+            throw Error('资料库返回的类别层级无效，请重新加载页面。');
+          seen.add(name);
+        }
+      }
+      validateModel(model);
+      initial(model);
+      views = (options.views ?? createViews()).bindModel(model);
+      page = options.page?.({ model, el, icon, button, api, navigate, deny, remember, enterPage });
+      workspace = (options.navigation ?? navigation)({ model, el, icon, names, navigate, closeMenu, home, initial,
+        href: (s) => routeHash(s,null,model), getState: () => state });
+      $('connect').hidden = true;
+      $('shell').hidden = false;
+      restore();
+      window.addEventListener('popstate', restore);
+      window.addEventListener('hashchange', restore);
+    } catch (error) {
+      $('connection-status').textContent = error.message;
+      $('retry').hidden = false;
+    }
+  }
+  $('retry').onclick = () => location.reload();
+  const narrow = matchMedia('(max-width: 860px)');
+  $('menu').onclick = () => {
+    if (!narrow.matches) {
+      const folded = $('shell').classList.toggle('folded');
+      $('menu').setAttribute('aria-expanded', String(!folded));
+      return;
+    }
+    $('shell').classList.add('open');
+    $('menu').setAttribute('aria-expanded', 'true');
+    page?.menu?.setAttribute('aria-expanded', 'true');
+    $('content').inert = true;
+    $('close-menu').focus();
+  };
+  function closeMenu() {
+    if (!$('shell').classList.contains('open')) return;
+    $('shell').classList.remove('open');
+    $('menu').setAttribute('aria-expanded', 'false');
+    $('content').inert = false;
+    page?.menu?.setAttribute('aria-expanded', 'false');
+    if (narrow.matches) (page?.menu || $('menu')).focus({ preventScroll: true });
+    else $('tree').querySelector('[aria-current]')?.focus();
+  }
+  narrow.addEventListener('change', () => {
+    if (!narrow.matches) closeMenu();
+  });
+  $('show-results').onclick = $('close-menu').onclick = $('scrim').onclick = closeMenu;
+
+  function drawTree(focusToggle) {
+    let restoreFocus;
+    function branch(nodes) {
+      const list = el('ul');
+      for (const node of nodes) {
+        const row = el('li');
+        const bar = el('div', 'node');
+        const title = names[node.name] || node.name;
+        const pick = button(
+          '',
+          () => {
+            panel(null);
+            if (page?.active || route || !state || state.class !== node.name)
+              navigate(choose(state || initial(model), node, model), { keepMenu:true });
+            $('type').focus();
+          },
+          'pick',
+        );
+        pick.title = title;
+        pick.dataset.class = node.name;
+        pick.append(icon(node.name), el('span', '', title));
+        if (!page?.active && node.name === state.class) {
+          pick.setAttribute('aria-current', 'true');
+          bar.classList.add('active');
+        }
+        row.append(bar);
+        if (node.children.length) {
+          const closed = collapsed.has(node.name);
+          const toggle = button(
+            '',
+            () => {
+              if (closed) collapsed.delete(node.name);
+              else collapsed.add(node.name);
+              drawTree(node.name);
+            },
+            'twist',
+          );
+          toggle.setAttribute('aria-label', `${closed ? '展开' : '收起'}${title}`);
+          toggle.setAttribute('aria-expanded', String(!closed));
+          if (node.name === focusToggle) restoreFocus = toggle;
+          toggle.append(icon('arrow'));
+          bar.append(toggle);
+          if (!closed) row.append(branch(node.children));
+        } else bar.append(el('span', 'spacer'));
+        bar.append(pick);
+        list.append(row);
+      }
+      return list;
+    }
+    $('tree').replaceChildren(branch(hierarchy(classes)));
+    restoreFocus?.focus();
+  }
+
+  // The URL alone can reopen the record and reconstruct its list query.
+  function remember() {
+    if (denied || location.hash !== currentHash) return;
+    history.replaceState({ ...history.state, y: scrollY,
+      loaded: route ? 0 : feed?.loaded || 0,
+      pages: Number($('detail').querySelector('[data-pages]')?.dataset.pages || 0) }, '');
+  }
+  function anchor(target, cls, text) {
+    const a = el('a', cls, text);
+    a.href = routeHash(state, target, model);
+    a.dataset.id = target.id;
+    a.onclick = (e) => {
+      if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+      e.preventDefault();
+      navigate(state, { item: target });
+    };
+    return a;
+  }
+  function reading(open) {
+    $('reader').hidden = $('detail-actions').hidden = !open;
+    $('topbar').hidden = false;
+    $('group-section').hidden = open;
+    $('filter-section').hidden = false;
+    $('filter-section').classList.toggle('reading', open);
+    $('show-results').textContent = '查看结果';
+    document.querySelector('.actions').hidden = open;
+    for (const id of ['panels','summary','result','paginator']) $(id).hidden = open;
+    if (open) {
+      $('notice-bar').hidden = true;
+      $('notice-bar').replaceChildren();
+    }
+    for (const id of ['reader-context','detail-notice','detail']) $(id).replaceChildren();
+  }
+  function leavePage() {
+    if (!page?.active) return;
+    request?.abort();
+    page.leave();
+    $('content').querySelector('header').hidden = false;
+  }
+  function enterPage() {
+    if (denied) throw Error('访问已失效');
+    request?.abort();
+    const ctl = (request = new AbortController());
+    currentHash = location.hash;
+    route = undefined;
+    state = initial(model);
+    panel(null);
+    closeMenu();
+    reading(false);
+    $('filter-section').hidden = $('group-section').hidden = true;
+    for (const key of ['panels','summary','result','paginator']) $(key).hidden = true;
+    for (const key of ['chips','active-groups','result','paginator']) $(key).replaceChildren();
+    $('content').querySelector('header').hidden = true;
+    $('topbar').hidden = true;
+    drawTree();
+    return ctl.signal;
+  }
+  // A drill appends whole predicates. Keep only the previous query shape and
+  // prefix length in browser history, never sample records or duplicated values.
+  let ranges = [];
+  function enterRange(group) {
+    const next = openCollection(state,group,model);
+    const { groups, sort, layout, offset } = state;
+    const step = { groups, sort, layout, offset, length:state.filters.length };
+    navigate(next, { trail:[...ranges,step] });
+  }
+  function rangeState(step) {
+    const { length, ...shape } = step;
+    return { ...state, ...shape, filters:state.filters.slice(0,length) };
+  }
+  function returnRange(index, keepMenu = false) {
+    navigate(rangeState(ranges[index]), { trail:ranges.slice(0,index), keepMenu });
+  }
+  function drawRanges(labels = {}) {
+    const box = $('ranges');
+    box.replaceChildren();
+    $('undo-range').hidden = !ranges.length || !!route;
+    if (route || !ranges.length) return;
+    function describe(f) {
+      if (f.member) return f.member.map(describe).join(' · ');
+      const field = fieldFor(f.field);
+      const value = description(field,f);
+      if (!value) return `${label(f.field)} ${operators[f.op]}`;
+      if (field?.kind === 'DateTime') return value;
+      const name = field?.kind === 'Link' && labels[f.value];
+      return `${label(f.field)}：${name || value}`;
+    }
+    const root = workspace.titleFor(rangeState(ranges[0]));
+    $('heading').textContent = root;
+    const back = button(root, () => returnRange(0), 'link');
+    back.setAttribute('aria-label', `返回${root}`);
+    box.append(back);
+    ranges.forEach((step,i) => {
+      const end = ranges[i+1]?.length ?? state.filters.length;
+      const title = state.filters.slice(step.length,end).map(describe).join(' · ') || '当前范围';
+      box.append(icon('arrow'), i+1 === ranges.length ? el('span','',title) : button(title, () => returnRange(i+1), 'link'));
+    });
+  }
+  $('undo-range').onclick = () => returnRange(ranges.length-1,true);
+
+  function navigate(next, { replace = false, keepPanel = false, keepMenu = false, fromHistory = false, item, trail, notices = [] } = {}) {
+    if (denied) return;
+    const hash = routeHash(next, item, model);
+    if (!fromHistory && !replace && currentHash === hash) return;
+    if (!fromHistory) remember();
+    const sameScope = state && next.class === state.class && next.filters === state.filters && next.search === state.search;
+    ranges = fromHistory ? history.state?.ranges || [] : trail ?? (sameScope ? ranges : []);
+    if (location.hash !== hash) {
+      const prev = history.state;
+      const info = item && !fromHistory
+        ? { depth: route ? (prev?.depth || 0) + 1 : 1, fromList: !page?.active && (!route || !!prev?.fromList),
+            ...page?.origin(prev) }
+        : null;
+      const entry = replace && item && route ? prev : info;
+      history[replace ? 'replaceState' : 'pushState']({ ...entry, ranges }, '', hash);
+    }
+    const returning = fromHistory && !item && route && !route.via && feed?.hash === routeHash(state,null,model)
+      && feed.cursorId && state.offset !== next.offset;
+    if (returning && hash === feed.origin) {
+      // The reader can step backwards past the first item of a page bookmark.
+      next = { ...next, offset:state.offset };
+      history.replaceState({ ...history.state, y:0 }, '', routeHash(next,null,model));
+    }
+    currentHash = location.hash;
+    const changed = state?.class !== next.class || !!route || !!page?.active;
+    if (item && !route && feed?.loaded > pageSize && !feed.grouped &&
+        feed.hash === routeHash(state, null, model)) {
+      // Retain only the most recent deep list, detached. Abort removes its
+      // object URLs. Never restore it until a fresh, authenticated query passes.
+      feed.list = $('result').querySelector('.library-cards');
+      feed.at = Math.max(0, feed.ids.indexOf(item.id));
+    }
+    const layoutOnly = !item && !route && state && state.layout !== next.layout &&
+      routeHash({...state,layout:next.layout},null,model) === hash;
+    leavePage();
+    route = item;
+    state = next;
+    migrationNotices = notices;
+    if (!keepPanel) panel(null);
+    if (!keepMenu) closeMenu();
+    reading(!!route);
+    if (changed || fromHistory) showClass(selected());
+    const saved = fromHistory ? history.state : null;
+    workspace.sync(state, !!route);
+    drawRanges();
+    const resume = !item && fromHistory && feed?.cursorId && feed.hash === routeHash(state,null,model) ? feed : null;
+    const resumeId = resume?.cursorId;
+    const restoreCount = Math.max(saved?.loaded || 0, resume ? resume.start - state.offset + resume.ids.indexOf(resumeId) + 1 : 0);
+    const done = route ? showItem(saved) : query(layoutOnly ? feed?.loaded : restoreCount, fromHistory && feed?.list ? feed : null);
+    const expected = currentHash;
+    if (fromHistory) done.then(() => {
+      if (denied || currentHash !== expected) return;
+      window.scrollTo(0, saved?.y || 0);
+      if (resumeId) {
+        const node = $('result').querySelector(`.record[data-id="${resumeId}"]`);
+        if (!node) return;
+        const rect = node.getBoundingClientRect();
+        if (rect.top < 65 || rect.bottom > innerHeight) node.scrollIntoView({block:'center'});
+        node.classList.add('resume-point');
+      }
+    });
+    if (!fromHistory && !keepPanel) window.scrollTo(0, 0);
+  }
+  $('back-item').onclick = () => history.back();
+  $('back-list').onclick = () => {
+    if (page?.back()) return;
+    if (feed?.fromReload && feed.cursorId && !route.via) {
+      // Back after a full reload can restore a different browser document.
+      // Return to the containing page without replaying hundreds of batches.
+      const offset = Math.floor((feed.start + feed.ids.indexOf(feed.cursorId)) / pageSize) * pageSize;
+      const next = { ...state,offset };
+      feed.hash = routeHash(next,null,model);
+      navigate(next, { replace:true, fromHistory:true });
+    }
+    else if (history.state?.fromList && history.state.depth) history.go(-history.state.depth);
+    else navigate(state);
+  };
+  async function showItem(saved) {
+    request?.abort();
+    const ctl = (request = new AbortController());
+    for (const id of ['result','paginator','chips','count','dimension']) $(id).replaceChildren();
+    const detail = $('detail');
+    if (saved && !route.via && !feed && Number.isSafeInteger(saved.cursor) && saved.cursor >= state.offset) {
+      // Refresh has no in-memory feed. Rebuild only the containing page and
+      // check its ID at the old rank rather than trusting a stale index.
+      try {
+        const start = Math.floor(saved.cursor / pageSize) * pageSize;
+        const data = await fetchPage(state,start,ctl.signal);
+        if (ctl.signal.aborted) return;
+        if (!data.grouped && String(data.items[saved.cursor - start]?.id) === route.id) {
+          const hash = routeHash(state,null,model);
+          feed = { hash, origin:hash, start, total:data.total, metadata:new Set(),fromReload:true,
+            ids:data.items.map((row) => String(row.id)), loaded:0 };
+          for (const row of data.items) options.track?.(feed.metadata,row,data);
+        }
+      } catch { if (ctl.signal.aborted) return; }
+    }
+    readerNav();
+    $('back-item').textContent = '上一级';
+    $('back-list').textContent = '返回列表';
+    $('back-item').hidden = !history.state?.depth || (history.state.fromList && history.state.depth === 1);
+    $('reader-context').textContent = `来自${names[state.class] || state.class}列表${state.filters.length ? ' · 已保留 ' + filterCount(state.filters) + ' 项筛选' : ''}${state.offset ? ' · 第 ' + (state.offset / pageSize + 1) + ' 页' : ''}`;
+    $('heading').textContent = '详情';
+    document.title = `${brand} · 详情`;
+    detail.textContent = '正在读取…';
+    try {
+      await readItem({ ...cardContext(), route, api, navigate, deny,
+        metadata: feed?.hash === routeHash(state,null,model) ? feed.metadata : undefined,
+        turn: (dir) => $(dir < 0 ? 'prev-item' : 'next-item').click(),
+        signal: ctl.signal, detail, notice: $('detail-notice'), restorePages: saved?.pages,
+        heading(type) {
+          $('heading').textContent = names[type] || type;
+          document.title = `${brand} · ${names[type] || type}`;
+        } });
+      if (!ctl.signal.aborted && !saved) $('back-list').focus({ preventScroll: true });
+    } catch (error) {
+      if (ctl.signal.aborted) return;
+      const failure = el('div', 'empty error', error.message);
+      failure.setAttribute('role','alert');
+      failure.append(button('重试', () => showItem(), 'link'));
+      detail.replaceChildren(failure);
+    }
+  }
+  function restore() {
+    if (denied || location.hash === currentHash) return;
+    try {
+      if (page?.restore(location.hash)) return;
+      const next = location.hash ? parseRoute(location.hash, model) : { state: home(model) };
+      navigate(next.state, { replace: true, fromHistory: true, item: next.route });
+    } catch {
+      const migrated = options.migrateRoute?.(location.hash, model);
+      if (migrated) {
+        navigate(migrated.state, {
+          replace: true,
+          fromHistory: true,
+          item: migrated.route,
+          notices: migrated.notices,
+        });
+        return;
+      }
+      currentHash = location.hash;
+      request?.abort();
+      leavePage();
+      panel(null);
+      closeMenu();
+      state = undefined;
+      route = undefined;
+      reading(false);
+      $('filter-section').hidden = $('group-section').hidden = true;
+      syncControls();
+      $('ranges').replaceChildren();
+      $('heading').textContent = '链接无效';
+      for (const id of ['tree', 'chips', 'active-groups', 'result', 'dimension', 'paginator']) $(id).replaceChildren();
+      for (const id of [...panels, 'refresh']) $(id).disabled = true;
+      $('count').textContent = '无法恢复地址中的类别、筛选、分组、排序或详情。';
+      $('result').append(button('返回记录', () => navigate(home(model)), 'link'));
+    }
+  }
+  function showClass(target) {
+    document.title = `${brand} · 浏览`;
+    $('type-name').textContent = $('heading').textContent = names[target.name] || target.name;
+    $('type').disabled = false;
+    let ancestor = target.parent;
+    while (ancestor) {
+      collapsed.delete(ancestor);
+      ancestor = classes.find((c) => c.name === ancestor)?.parent;
+    }
+    drawTree();
+    filterFields('');
+    groupPrefix = '';
+    $('refresh').disabled = false;
+    $('group').disabled = !target.fields.some((f) => f.groupable || expandable(f));
+  }
+
+  // A trailing separator is a navigation action, never a query field. Only the
+  // current level is requested from the model, even for self-referential links.
+  const parentPath = (key) => key.split('>').slice(0, -1).join('>');
+  const expandable = (f) => f.target && f.key.split('>').length <= model.limits.depth;
+  const canExpandSort = () => !state.groups.length && selected().fields.some((f) => expandable(f) && !f.many);
+  function pathOptions(prefix, accept, sorting = false) {
+    const fields = fieldsAt(state, prefix, model);
+    const options = fields.filter(accept).map((f) => fieldOption(f.key));
+    if (prefix) {
+      const parent = parentPath(prefix);
+      options.push(new Option('↩ 返回根字段', '>'));
+      if (parent) options.push(new Option(`↩ 返回 ${label(parent)}`, parent + '>'));
+    }
+    const deeper = el('optgroup');
+    deeper.label = '展开引用字段';
+    for (const f of fields) {
+      if (!expandable(f) || (sorting && f.many)) continue;
+      deeper.append(new Option(`查看 ${label(f.key)} › ${names[f.target] || f.target}`, f.key + '>'));
+    }
+    if (deeper.children.length) options.push(deeper);
+    return options;
+  }
+  function filterFields(prefix, value) {
+    $('field').replaceChildren(...pathOptions(prefix, (f) => f.ops.length));
+    if (value) $('field').value = value;
+    configureField();
+  }
+
+  let groupPrefix;
+  function groupLevel(prefix) {
+    $('group-search').value = '';
+    groupPrefix = prefix;
+    drawGroup();
+    $('group-fields').querySelector('.axis:enabled, .expand')?.focus();
+  }
+  function drawGroup() {
+    const path = $('group-path');
+    path.replaceChildren();
+    if (groupPrefix) {
+      const steps = groupPrefix.split('>');
+      for (let i = 0; i <= steps.length; i++) {
+        const prefix = steps.slice(0, i).join('>');
+        const crumb = button(i ? label(steps[i - 1]) : '根字段', () => groupLevel(prefix), 'link');
+        crumb.value = prefix;
+        if (i) path.append(icon('arrow'));
+        if (prefix === groupPrefix) crumb.setAttribute('aria-current', 'location');
+        path.append(crumb);
+      }
+    }
+    const holder = $('group-fields');
+    holder.replaceChildren();
+    const fields = fieldsAt(state, groupPrefix, model);
+    const elsewhere = state.groups.filter((key) => parentPath(key) !== groupPrefix);
+    const axes = fields.filter((f) => f.groupable).sort((a, b) => a.continuous - b.continuous);
+    for (const f of [...axes, ...elsewhere.map(fieldFor)]) {
+      const active = state.groups.includes(f.key);
+      const option = button(
+        label(f.key),
+        () => {
+          const groups = active ? state.groups.filter((k) => k !== f.key) : [...state.groups, f.key];
+          // Keep direct fields in model order, recursive paths in stable key order.
+          const root = selected().fields.map((item) => item.key);
+          const rank = (key) => (key.includes('>') ? root.length : root.indexOf(key));
+          groups.sort(
+            (a, b) =>
+              fieldFor(a).continuous - fieldFor(b).continuous ||
+              rank(a) - rank(b) ||
+              a.localeCompare(b, 'en'),
+          );
+          navigate(setGroups(state, groups, model), { keepPanel: true, keepMenu: true });
+          const buttons = [...holder.querySelectorAll('button:enabled')];
+          (buttons.find((b) => b.value === f.key) ?? buttons[0])?.focus();
+        },
+        'axis',
+      );
+      option.value = f.key;
+      option.setAttribute('aria-pressed', String(active));
+      option.disabled = !active && state.groups.length >= model.limits.groups;
+      option.title = option.disabled ? `最多选择 ${model.limits.groups} 个字段` : label(f.key);
+      option.append(el('small', '', active ? '✓ 已选择' : f.continuous ? '自动分段' : '按值'));
+      holder.append(option);
+    }
+    for (const f of fields.filter(expandable)) {
+      const next = button(`展开${label(f.key.split('>').at(-1))}`, () => groupLevel(f.key), 'expand');
+      next.value = f.key;
+      next.title = label(f.key);
+      next.append(icon('arrow'));
+      holder.append(next);
+    }
+    searchButtons('group-fields', 'group-search');
+  }
+  function drawActiveGroups() {
+    const box = $('active-groups');
+    box.replaceChildren();
+    const axes = state?.groups ?? [];
+    for (const key of axes) {
+      const chip = button('', () => navigate(setGroups(state, state.groups.filter((k) => k !== key), model), { keepMenu: true }), 'chip group-chip');
+      chip.title = `移除分组：${label(key)}`;
+      chip.setAttribute('aria-label', `移除分组：${label(key)}`);
+      chip.append(el('span', '', label(key)), icon('close'));
+      box.append(chip);
+    }
+  }
+  function syncControls() {
+    const axes = state?.groups ?? [];
+    const fCount = state ? filterCount(state.filters) : 0;
+    $('sort').title = state?.sort.map(({field,dir}) => `${label(field)} ${dir === 'desc' ? '↓' : '↑'}`).join('，') || '排序';
+    $('ungroup').hidden = !axes.length;
+    $('ungroup').disabled = !axes.length;
+    if ($('sort-panel').hidden) $('sort-rows').replaceChildren();
+    drawActiveGroups();
+    if (!state) return;
+    $('filter').disabled = !selected().fields.some(f => f.ops.length || expandable(f)) || fCount >= model.limits.filters;
+    $('sort').disabled = !sortKeys(state, model).length && !canExpandSort();
+    if (!$('sort-panel').hidden) drawSort();
+    drawGroup();
+  }
+  $('ungroup').onclick = () => {
+    navigate(setGroups(state, [], model), { keepPanel: true, keepMenu: true });
+    $('group-fields').querySelector('button:not(:disabled)')?.focus();
+  };
+
+  function fieldOption(key) {
+    return new Option(label(key), key);
+  }
+  function focusSort(index = 0, control = 'field') {
+    const row = $('sort-rows').children[index];
+    const target = row?.querySelector(`.sort-${control}:enabled`) ?? row?.querySelector('.sort-field');
+    (target ?? $('sort-add')).focus();
+  }
+  function changeSort(sort, index, control) {
+    navigate(setSort(state, sort, model), { keepPanel: true });
+    focusSort(index, control);
+  }
+  function drawSort(draft = false) {
+    const { sort, groups } = state;
+    const keys = sortKeys(state, model);
+    const available = keys.filter((key) => !sort.some((rule) => rule.field === key));
+    $('sort-heading').textContent = groups.length ? '分组排序' : '记录排序';
+    $('sort-hint').textContent = `从上到下依次比较，缺失值排在最后。最多 ${model.limits.sort} 项。`;
+    $('unsort').disabled = !sort.length;
+    $('sort-add').disabled =
+      draft || (!available.length && !canExpandSort()) || sort.length >= model.limits.sort;
+    $('sort-add').onclick = () => {
+      if (available.length) changeSort([...sort, { field: available[0], dir: 'asc' }], sort.length);
+      else {
+        drawSort(true);
+        focusSort(sort.length);
+      }
+    };
+    $('sort-rows').replaceChildren();
+    const rows = draft ? [...sort, { field: '', dir: 'asc' }] : sort;
+    rows.forEach((rule, i) => {
+      const row = el('div', 'sort-row');
+      row.append(el('span', 'priority', String(i + 1)));
+      function select(key, title, options) {
+        const picker = el('select', 'sort-' + key);
+        picker.setAttribute('aria-label', `第 ${i + 1} 项${title}`);
+        picker.append(...options);
+        picker.value = rule[key];
+        picker.onchange = () => {
+          if (key === 'field' && picker.value.endsWith('>')) {
+            showLevel(picker.value.slice(0, -1));
+            return;
+          }
+          changeSort((rule.field ? sort : rows).with(i, { ...rule, [key]: picker.value }), i, key);
+        };
+        row.append(picker);
+        return picker;
+      }
+      const options = keys.filter((k) => k === rule.field || available.includes(k));
+      const picker = select('field', '排序字段', options.map(fieldOption));
+      function showLevel(prefix) {
+        const choices = pathOptions(
+          prefix,
+          (f) => f.sortable && !sort.some((s, j) => j !== i && s.field === f.key),
+          true,
+        );
+        picker.replaceChildren(...choices);
+        if (!rule.field || parentPath(rule.field) !== prefix) {
+          const here = prefix ? label(prefix) : '根字段';
+          const prompt = new Option(`${here} › 请选择字段`, '');
+          prompt.disabled = true;
+          picker.prepend(prompt);
+          picker.value = '';
+        } else picker.value = rule.field;
+        picker.title = rule.field
+          ? `当前排序：${label(rule.field)}`
+          : '请选择排序字段';
+      }
+      if (!groups.length) showLevel(parentPath(rule.field));
+      const dir = select('dir', '排序方向', [new Option('升序', 'asc'), new Option('降序', 'desc')]);
+      dir.disabled = !rule.field;
+      const controls = el('div', 'sort-controls');
+      function action(name, title, iconName, onClick, disabled = false) {
+        const btn = button('', onClick, `icon-only sort-${name}`);
+        btn.title = title;
+        btn.setAttribute('aria-label', `${title}第 ${i + 1} 项排序`);
+        btn.disabled = disabled;
+        btn.append(icon(iconName));
+        controls.append(btn);
+      }
+      function move(to, control) {
+        changeSort(sort.with(i, sort[to]).with(to, rule), to, control);
+      }
+      action('up', '上移', 'up', () => move(i - 1, 'up'), !i || !rule.field);
+      action('down', '下移', 'down', () => move(i + 1, 'down'), i >= sort.length - 1);
+      action('remove', '删除', 'close', () => {
+        if (!rule.field) {
+          drawSort();
+          $('sort-add').focus();
+          return;
+        }
+        const next = sort.toSpliced(i, 1);
+        changeSort(next, Math.min(i, next.length - 1));
+      });
+      row.append(controls);
+      $('sort-rows').append(row);
+    });
+  }
+  $('unsort').onclick = () => changeSort([]);
+
+  let activePanel, editing;
+  function searchButtons(holder, search) {
+    const term = $(search).value.trim().toLowerCase();
+    for (const node of $(holder).children) node.hidden = !node.textContent.toLowerCase().includes(term);
+  }
+  $('group-search').oninput = () => searchButtons('group-fields', 'group-search');
+  $('type-search').oninput = () => {
+    const term = $('type-search').value.trim().toLowerCase();
+    if (term) collapsed.clear();
+    drawTree();
+    for (const row of [...$('tree').querySelectorAll('li')].reverse())
+      row.hidden = !row.textContent.toLowerCase().includes(term);
+  };
+  function showFields(prefix = '') {
+    resetChoices();
+    $('field-picker').hidden = false;
+    $('condition').hidden = $('field-back').hidden = true;
+    $('filter-caption').textContent = prefix ? label(prefix) : '添加筛选';
+    $('field-search').value = '';
+    $('field').replaceChildren(...pathOptions(prefix, f => f.ops.length));
+    const list = $('field-list');
+    list.replaceChildren();
+    for (const opt of $('field').options) {
+      const pick = button(opt.text, () => {
+        $('field').value = opt.value;
+        $('field').onchange();
+      });
+      pick.value = opt.value;
+      if (opt.value.endsWith('>')) pick.className = 'reference';
+      else {
+        const owner = opt.value.split('>').at(-1).split('.')[0];
+        pick.append(el('small', '', options.ownerLabel?.(owner) || names[owner] || owner));
+      }
+      list.append(pick);
+    }
+    $('field-search').focus();
+  }
+  $('field-search').oninput = () => searchButtons('field-list', 'field-search');
+  $('field-search').onkeydown = e => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      e.preventDefault();
+      $('field-list').querySelector('button:not([hidden])')?.click();
+    }
+  };
+  $('field-back').onclick = () => showFields(parentPath($('field').value));
+  function showCondition() {
+    $('condition').hidden = false;
+    $('field-picker').hidden = true;
+    $('field-back').hidden = !!editing;
+    $('filter-caption').textContent = label($('field').value);
+    $('apply-filter').textContent = editing ? '更新筛选' : '添加筛选';
+    configureField();
+    ($('choice-panel').hidden ? $('operator') : $('choice-search')).focus();
+  }
+  function panel(id, memberPath, edit) {
+    activePanel = id;
+    editing = edit;
+    for (const name of panels) {
+      const open = name === id;
+      $(name + '-panel').hidden = !open;
+      $(name).setAttribute('aria-expanded', String(open));
+    }
+    preferredMember = memberPath;
+    resetChoices();
+    $('member-scopes').replaceChildren();
+    $('member-hint').replaceChildren();
+    if (id === 'filter') {
+      if (edit) {
+        const { filter:f } = edit;
+        filterFields(parentPath(f.field), f.field);
+        showCondition();
+        $('operator').value = f.op;
+        configureOperator();
+        chosenValue = f.value;
+        $('value').value = f.value ?? '';
+        $('end').value = f.end ?? '';
+        if (currentField().kind === 'Bool') $('bool').value = String(f.value);
+      } else if (memberPath) showCondition();
+      else showFields();
+    } else if (id === 'group') {
+      groupLevel('');
+      $('group-search').focus();
+    } else if (id === 'type') {
+      $('type-search').value = '';
+      drawTree();
+      $('type-search').focus();
+    } else if (id === 'sort') {
+      drawSort();
+      focusSort();
+    }
+    if (id) $(id + '-panel').scrollTop = 0;
+  }
+  for (const name of panels) {
+    $(name).onclick = () => panel(activePanel === name ? null : name);
+    const close = button('', () => { panel(null); $(name).focus(); }, 'icon-only');
+    close.setAttribute('aria-label', '关闭面板');
+    close.append(icon('close'));
+    $(name + '-panel').querySelector('.editor-head').append(close);
+  }
+  document.addEventListener('pointerdown', e => {
+    if (activePanel && !$(activePanel + '-panel').contains(e.target) && !$(activePanel).contains(e.target)) panel(null);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (activePanel) {
+      const trigger = $(activePanel);
+      panel(null);
+      trigger.focus();
+      e.preventDefault();
+    } else if ($('shell').classList.contains('open')) {
+      closeMenu();
+      e.preventDefault();
+    }
+  });
+
+  function configureField() {
+    const f = currentField();
+    if (!f) return;
+    $('field').title = label(f.key);
+    const units = options.units?.(f) || {};
+    $('unit').replaceChildren(...Object.keys(units).map(name => new Option(name, name)));
+    $('operator').replaceChildren(...f.ops.map((op) => new Option(operators[op] || op, op)));
+    if (f.ops.includes('prefix')) $('operator').value = 'prefix';
+    chosenValue = undefined;
+    $('bool').value = 'true';
+    for (const id of ['value', 'end']) {
+      $(id).value = '';
+      $(id).placeholder =
+        {
+          DateTime: '如 2024-03',
+          Link: '对象 ID',
+          UInt: '非负整数',
+        }[f.kind] || '输入条件值';
+      $(id).inputMode = ['UInt', 'Link'].includes(f.kind) ? 'numeric' : 'text';
+    }
+    configureOperator();
+  }
+  function configureOperator() {
+    const op = $('operator').value;
+    const { kind, choices } = currentField();
+    if (!$('filter-panel').hidden) configureMembers();
+    const needsValue = !['missing', 'present'].includes(op);
+    $('bool-row').hidden = !needsValue || kind !== 'Bool';
+    $('bool').disabled = $('bool-row').hidden;
+    $('value-row').hidden = !needsValue || kind === 'Bool';
+    $('value-label').textContent = choices && op === 'eq' ? '精确值' : op === 'range' ? '下限' : '值';
+    $('unit-row').hidden = !needsValue || !$('unit').options.length;
+    $('value').disabled = $('value-row').hidden;
+    $('end-row').hidden = op !== 'range';
+    $('end').disabled = $('end-row').hidden;
+    $('end').required = op === 'range';
+    for (const id of ['value', 'end']) {
+      const field = $(id);
+      const rule = { UInt: '[0-9]+', Link: '0*[1-9][0-9]*' }[kind];
+      if (rule) field.pattern = rule;
+      else field.removeAttribute('pattern');
+      field.title = field.placeholder;
+    }
+    resetChoices();
+    $('choice-panel').hidden = !choices || op !== 'eq';
+    $('manual').hidden = $('choice-panel').hidden;
+    $('condition').classList.toggle('choosing', !$('choice-panel').hidden);
+    $('choice-search').placeholder = kind === 'Link' ? '搜索名称或编号…' : '搜索候选…';
+    if (activePanel === 'filter' && !$('condition').hidden && !$('choice-panel').hidden) searchChoices();
+  }
+
+  let context, preferredMember;
+  function memberName(siblings, index) {
+    const key = siblings[index].field;
+    const number = siblings.slice(0, index + 1).filter((f) => f.member && f.field === key).length;
+    return `${label(key.split('>').at(-1))} ${number}`;
+  }
+  function configureMembers() {
+    const f = currentField();
+    const op = $('operator').value;
+    const contexts = memberContexts(state, f.key, model, op);
+    // Keep the chosen ancestors even when switching to another child collection.
+    // An explicit new member pins its collection key instead of an existing index.
+    let compatible = contexts;
+    for (const [i, choice] of (preferredMember ?? []).entries()) {
+      const matches = compatible.filter(({ path, scopes }) =>
+        typeof choice === 'string' ? scopes[i] === choice && path.length === i : path[i] === choice,
+      );
+      if (!matches.length) break;
+      compatible = matches;
+    }
+    context = compatible[0];
+    const { scopes, path } = context;
+    const holder = $('member-scopes');
+    holder.replaceChildren();
+    let siblings = state.filters;
+    for (const [depth, key] of scopes.entries()) {
+      const picker = el('select');
+      picker.dataset.field = key;
+      const ancestors = path.slice(0, depth);
+      const available = new Set(contexts
+        .filter((c) => ancestors.every((p, j) => c.path[j] === p))
+        .map((c) => c.path[depth]));
+      siblings.forEach((_, i) => {
+        if (available.has(i))
+          picker.append(new Option(`同一成员 · ${memberName(siblings, i)}`, String(i)));
+      });
+      if (!picker.options.length) break;
+      picker.append(new Option('另开独立成员', 'new'));
+      picker.value = String(path[depth] ?? 'new');
+      picker.onchange = () => {
+        preferredMember = [...ancestors, picker.value === 'new' ? key : Number(picker.value)];
+        configureOperator();
+        holder.querySelectorAll('select')[depth].focus();
+      };
+      const row = el('label', '', label(key.split('>').at(-1)));
+      row.append(picker);
+      holder.append(row);
+      if (path[depth] == null) break;
+      siblings = siblings[path[depth]].member;
+    }
+    let hint = '';
+    if (scopes.length) {
+      if (path.length === scopes.length) hint = '与所选成员的条件同时满足。';
+      else if (path.length) hint = '在所选成员内另找匹配项。';
+      else if (holder.childElementCount) hint = '独立匹配，不要求与其他条件命中同一成员。';
+      if (f.nullable && op === 'missing') hint += '仅匹配已有成员的空值；空集合请筛选数量等于 0。';
+    } else if (f.many && ['missing', 'present'].includes(op)) {
+      hint = '独立判断整条路径是否有成员，不限定同一成员。';
+    }
+    $('member-hint').textContent = hint;
+  }
+  const choiceLimit = 8;
+  let choiceTimer, chosenValue;
+  function resetChoices() {
+    clearTimeout(choiceTimer);
+    suggestions?.abort();
+    $('choices').replaceChildren();
+    $('choice-search').value = '';
+    $('choice-status').textContent = '';
+    $('choice-pages').hidden = true;
+  }
+  function searchChoices() {
+    clearTimeout(choiceTimer);
+    suggestions?.abort();
+    $('choices').replaceChildren();
+    $('choice-pages').hidden = true;
+    $('choice-status').textContent = '正在查找…';
+    choiceTimer = setTimeout(() => loadChoices(0), 200);
+  }
+  async function loadChoices(offset) {
+    if (denied || $('filter-panel').hidden || $('choice-panel').hidden) return;
+    clearTimeout(choiceTimer);
+    suggestions?.abort();
+    const ctl = (suggestions = new AbortController());
+    const choices = { field: $('field').value, search: $('choice-search').value };
+    const within = context.within.filter(f => f !== editing?.filter);
+    if (within.length) choices.within = within;
+    const body = queryBody(editing ? removeFilter(state, editing.path) : state, {choices,limit:choiceLimit,offset});
+    const status = $('choice-status');
+    const prev = $('choice-prev');
+    const next = $('choice-next');
+    status.textContent = '正在查找…';
+    try {
+      const reply = await api('query', body, ctl.signal);
+      if (ctl.signal.aborted) return;
+      if (offset && !reply.choices.length) return loadChoices(0);
+      const isLink = currentField().kind === 'Link';
+      const items = reply.choices.map(({ value, label, count }) => {
+        const item = button('', () => {
+          // A single-line input strips CR/LF. Keep the original token until the user edits it.
+          chosenValue = value;
+          $('value').value = /[\r\n]/.test(value) ? JSON.stringify(value) : value;
+          $('filter-panel').requestSubmit();
+        }, 'choice');
+        item.value = value;
+        const shown = views.format(currentField(), { op:'eq', value:label }) ?? label;
+        const title = /[\r\n]/.test(shown) ? JSON.stringify(shown) : shown;
+        item.title = title;
+        item.setAttribute('aria-label', `${title}，${numeral(count)} 条记录`);
+        // Keep the ID readable even when a long name must be abbreviated.
+        const id = `#${value}`;
+        if (isLink && label.endsWith(id)) {
+          const name = label.slice(0, -id.length).replace(/ · $/, '');
+          if (name) item.append(el('span', 'choice-name', name));
+          item.append(el('span', 'choice-id', id));
+        } else item.append(el('span', 'choice-name', title));
+        item.append(el('span', 'number', `${numeral(count)} 条`));
+        return item;
+      });
+      $('choices').replaceChildren(...items);
+      const paged = offset > 0 || reply.more;
+      status.textContent = !items.length
+        ? '没有匹配的候选'
+        : paged ? `第 ${1 + offset / choiceLimit} 页` : '点选即可筛选';
+      $('choice-pages').hidden = !paged;
+      const focused = document.activeElement;
+      prev.disabled = !offset;
+      next.disabled = !reply.more;
+      prev.onclick = () => loadChoices(offset - choiceLimit);
+      next.onclick = () => loadChoices(offset + choiceLimit);
+      if (focused === prev && prev.disabled) next.focus();
+      if (focused === next && next.disabled) prev.focus();
+    } catch {
+      if (ctl.signal.aborted) return;
+      $('choices').replaceChildren();
+      $('choice-pages').hidden = true;
+      status.textContent = '候选加载失败，可直接填写精确值。';
+      status.append(button('重试', () => loadChoices(offset), 'link'));
+    }
+  }
+  $('manual').onclick = () => {
+    $('condition').classList.remove('choosing');
+    $('manual').hidden = true;
+    $('value').focus();
+  };
+  $('choice-search').oninput = searchChoices;
+  $('choice-search').onkeydown = (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    loadChoices(0);
+  };
+  $('value').oninput = () => { chosenValue = undefined; };
+  $('field').onchange = () => {
+    const key = $('field').value;
+    if (key.endsWith('>')) showFields(key.slice(0, -1));
+    else showCondition();
+  };
+  $('operator').onchange = configureOperator;
+  $('filter-panel').onsubmit = (event) => {
+    event.preventDefault();
+    if (!$('field-picker').hidden) return;
+    const f = { field: $('field').value, op: $('operator').value };
+    if (!$('value-row').hidden) f.value = chosenValue ?? $('value').value;
+    if (!$('bool-row').hidden) f.value = $('bool').value;
+    if (f.op === 'range') f.end = $('end').value;
+    if (!$('unit-row').hidden) {
+      const scale = BigInt(options.units(currentField())[$('unit').value]);
+      for (const key of ['value', 'end']) if (f[key] != null) f[key] = String(BigInt(f[key]) * scale);
+    }
+    let next;
+    try {
+      if (!editing) next = refine(state, f, model, context.path);
+      else {
+        // Replace the leaf in place; never merge independent member blocks.
+        const path = editing.path;
+        const parent = path.slice(0, -1);
+        if (parent.length !== context.path.length || parent.some((n,i) => n !== context.path[i])) {
+          const base = removeFilter(state, path);
+          // Deleting the final leaf can prune its ancestors. Only follow
+          // shared ancestors while they survive, then match by identity.
+          let before = state.filters, after = base.filters;
+          let shared = true;
+          const destination = context.path.map((i, depth) => {
+            shared = shared && i === parent[depth];
+            if (shared && before.length !== after.length) throw Error('成员已移除');
+            const index = shared ? i : after.indexOf(before[i]);
+            if (!after[index]?.member) throw Error('成员已移除');
+            before = before[i].member;
+            after = after[index].member;
+            return index;
+          });
+          next = refine(base, f, model, destination);
+        } else {
+          const filters = structuredClone(state.filters);
+          let siblings = filters;
+          for (const i of parent) siblings = siblings[i].member;
+          siblings[path.at(-1)] = f;
+          next = setFilters(state, filters);
+          parseRoute(routeHash(next,null,model),model);
+        }
+      }
+    } catch { return workspace.tell('请检查条件值和成员范围。'); }
+    panel(null);
+    configureField();
+    navigate(next, { keepMenu: true });
+    ($('filter').disabled ? $('chips').querySelector('.edit') : $('filter')).focus();
+  };
+  function clearFilters() {
+    navigate(setFilters(state, []), { keepMenu: true });
+  }
+  $('unfilter').onclick = clearFilters;
+  function chips() {
+    const holder = $('chips');
+    holder.replaceChildren();
+    syncControls();
+    const count = filterCount(state.filters);
+    $('unfilter').hidden = !count;
+    $('unfilter').disabled = !count;
+    function draw(parent, siblings, prefix, ancestors) {
+      siblings.forEach((f, i) => {
+        const path = [...prefix, i];
+        function remove() {
+          navigate(removeFilter(state, path), { keepMenu: true });
+          $('filter').focus();
+        }
+        if (f.member) {
+          const block = el('div', 'member');
+          block.dataset.field = f.field;
+          const name = memberName(siblings, i);
+          const trail = [...ancestors, name];
+          block.setAttribute('role', 'group');
+          block.setAttribute('aria-label', `同一${trail.join(' › ')}`);
+          const head = el('div', 'member-head');
+          head.append(el('strong', '', `同一${name}`));
+          head.title = label(f.field);
+          let leaf = f;
+          while (leaf.member) leaf = leaf.member[0];
+          const add = button('', () => {
+            filterFields(parentPath(leaf.field), leaf.field);
+            panel('filter', path);
+          }, 'icon-only');
+          add.append(icon('plus'));
+          add.title = `继续筛选：${trail.join(' › ')}`;
+          add.setAttribute('aria-label', add.title);
+          add.disabled = $('filter').disabled;
+          add.hidden = !memberContexts(state, leaf.field, model).some((c) =>
+            path.every((index, depth) => c.path[depth] === index),
+          );
+          const clear = button('', remove, 'icon-only');
+          clear.title = `移除整块：${trail.join(' › ')}`;
+          clear.setAttribute('aria-label', clear.title);
+          clear.append(icon('close'));
+          head.append(add, clear);
+          block.append(head);
+          draw(block, f.member, path, trail);
+          parent.append(block);
+          return;
+        }
+        const field = fieldFor(f.field);
+        const desc = [operators[f.op], description(field, f)]
+          .filter(Boolean)
+          .join(' ');
+        const text = `${label(f.field)} · ${desc}`;
+        const chip = el('div', 'chip');
+        chip.title = [text, [f.value, f.end].filter(x => x != null).join(' – ')].filter(Boolean).join('\n');
+        const edit = button('', () => panel('filter', path.slice(0,-1), { path, filter:f }), 'edit');
+        edit.append(el('span','',text));
+        edit.setAttribute('aria-label', `编辑筛选：${text}`);
+        const del = button('', remove, 'remove');
+        del.setAttribute('aria-label', '移除筛选：' + [...ancestors, text].join(' › '));
+        del.append(icon('close'));
+        chip.append(edit, del);
+        parent.append(chip);
+      });
+    }
+    draw(holder, state.filters, [], []);
+  }
+
+  function renderNotices() {
+    const bar = $('notice-bar');
+    bar.replaceChildren();
+    const parts = [];
+    for (const text of migrationNotices) {
+      const item = el('div', 'notice-item');
+      item.append(el('span', '', text));
+      const close = button('', () => {
+        migrationNotices = migrationNotices.filter((m) => m !== text);
+        renderNotices();
+      }, 'icon-only');
+      close.setAttribute('aria-label', '关闭提示');
+      close.append(icon('close'));
+      item.append(close);
+      parts.push(item);
+    }
+    bar.hidden = !parts.length;
+    if (parts.length) bar.append(...parts);
+  }
+
+  // Keep the order of a reading session in memory. Indexed IDs, never a second
+  // copy of the library, allow previous/next across loaded batches.
+  function readerNav() {
+    const index = !route.via && feed?.hash === routeHash(state,null,model) ? feed.ids.indexOf(route.id) : -1;
+    if (index >= 0) {
+      feed.cursorId = route.id;
+      history.replaceState({ ...history.state, cursor:feed.start + index },'');
+    }
+    $('item-position').textContent = index < 0 ? '' : `${numeral(feed.start + index + 1)} / ${numeral(feed.total)}`;
+    for (const [name, direction] of [['prev-item',-1],['next-item',1]]) {
+      const btn = $(name);
+      btn.hidden = index < 0;
+      if (index < 0) continue;
+      const cursor = index + direction;
+      const absolute = feed.start + cursor;
+      btn.disabled = absolute < 0 || absolute >= feed.total;
+      btn.onclick = async () => {
+        const current = request;
+        const destination = feed.ids[cursor];
+        if (destination) return navigate(state, { item:{ id:destination }, replace:true });
+        btn.disabled = true;
+        try {
+          const start = direction < 0 ? Math.max(0,absolute - pageSize + 1) : absolute;
+          const res = await fetchPage(state, start, current.signal);
+          if (current.signal.aborted) return;
+          const item = res.items[absolute - start];
+          if (!item) throw Error('范围已变化，请返回列表刷新。');
+          if (direction < 0) {
+            // A deep link starting on a later page can also move backwards.
+            const next = { ...state, offset:start };
+            feed.start = start;
+            feed.list = null;
+            feed.hash = routeHash(next,null,model);
+            feed.ids.unshift(...res.items.map((o) => String(o.id)));
+            for (const row of res.items) options.track?.(feed.metadata,row,res);
+            navigate(next,{ item:{id:String(item.id)},replace:true });
+          } else {
+            feed.ids.push(...res.items.map((o) => String(o.id)));
+            for (const row of res.items) options.track?.(feed.metadata,row,res);
+            navigate(state,{ item:{id:String(item.id)},replace:true });
+          }
+        } catch (error) {
+          if (!current.signal.aborted) { btn.disabled = false; workspace.tell(error.message); }
+        }
+      };
+    }
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (denied || !state || page?.active || event.defaultPrevented || event.isComposing ||
+        event.ctrlKey || event.metaKey || event.altKey || $('shell').classList.contains('open') ||
+        document.querySelector('dialog[open]') || event.target.closest('input,select,textarea,[contenteditable]')) return;
+    if (event.key === '/' && model.browse) {
+      event.preventDefault();
+      $('search').focus();
+      $('search').select();
+      return;
+    }
+    if (!route) return;
+    if (options.readerKey?.(event, $('detail'))) return;
+    const id = { ArrowLeft:'prev-item', ArrowRight:'next-item', Escape:$('back-item').hidden ? 'back-list' : 'back-item' }[event.key];
+    if (id && !$(id).hidden && !$(id).disabled) { event.preventDefault(); $(id).click(); }
+  });
+
+  function fetchPage(s, offset, signal) {
+    const body = queryBody(s, { offset });
+    if (options.cards === false || (!model.browse && options.cards == null)) delete body.cards;
+    return api('query',body,signal);
+  }
+
+  function cardContext(extras) {
+    return { state, model, fieldFor, label, names, numeral, el, icon, button, anchor, views, ...extras,
+      open(group) {
+        try { enterRange(group); }
+        catch (error) { $('dimension').textContent = error.message; }
+      },
+      link(item,id,key,text) {
+        return anchor(linkedRoute(state,route,item.type,id,key,model),'entity-link',text);
+      },
+      tag(item,field,tag) {
+        const target = tokenTarget(state,null,item.type,field,model);
+        if (!target || target.separate) return null;
+        const node = button(tag, () => {
+          try { navigate(withToken(target,tag,model)); }
+          catch (error) { workspace.tell(error.message); }
+        }, 'row-token');
+        node.title = `追加筛选：${label(field)} = ${tag}`;
+        return node;
+      },
+    };
+  }
+
+  function pagination(current, load) {
+    const nav = $('paginator');
+    nav.replaceChildren();
+    if (!current.more && !state.offset && current.loaded <= pageSize) return;
+    const move = (delta) => navigate({ ...state, offset:state.offset + delta * pageSize });
+    const prev = button('上一页',() => move(-1));
+    const next = button('下一页',() => move(1));
+    prev.disabled = state.offset === 0;
+    next.disabled = !current.more;
+    const text = current.loaded > pageSize ? `已显示 ${numeral(current.loaded)} 项` : `第 ${state.offset / pageSize + 1} 页`;
+    nav.append(el('span','',text));
+    if (current.loaded <= pageSize) nav.append(prev, next);
+    if (current.more) {
+      const more = button('显示更多',load);
+      more.id = 'more';
+      nav.append(more);
+    }
+  }
+
+  function addPage(current, data) {
+    const first = !current.loaded;
+    const rows = data.grouped ? data.groups : data.items;
+    if (!first && (data.grouped !== current.grouped || data.total !== current.total || !rows.length))
+      throw Error('资料范围已改变，请刷新后继续。');
+    const ctx = cardContext(current.extras);
+    const root = $('result');
+    const isTable = data.grouped && state.layout !== 'grid';
+    const listClass = options.listClass?.(state);
+    if (first) {
+      if (ranges.length) drawRanges(data.labels);
+      $('flat')?.remove();
+      current.grouped = data.grouped;
+      current.total = data.total;
+      const inactive = !data.grouped && state.sort.some(({field}) => !fieldFor(field)?.sortable);
+      $('count').textContent = `${numeral(data.total)} 条记录`;
+      $('dimension').textContent = inactive ? '当前显示记录，分组专用排序已暂停' : '';
+      $('show-results').textContent = `查看 ${numeral(data.total)} 条结果`;
+      if (data.grouped) {
+        const flat = button(`查看这 ${numeral(data.total)} ${views.unit(state)}`,
+          () => navigate(setGroups(state, [], model)));
+        flat.id = 'flat';
+        flat.title = '保留筛选，平铺当前范围';
+        $('summary').append(flat);
+      }
+      if (!rows.length) {
+        const restricted = state.search || state.filters.length;
+        const msg = restricted ? '没有符合条件的记录' : '暂无记录';
+        const empty = el('div','empty',msg);
+        if (restricted) empty.append(button('清除筛选',() => navigate({ ...state,search:undefined,filters:[],offset:0 }),'link'));
+        options.emptyActions?.({ state, model, empty, button, navigate });
+        root.replaceChildren(empty);
+        return;
+      }
+      if (!isTable) root.append(el('ul',`library-cards is-${state.layout || 'list'}${data.grouped ? ' covers' : listClass ? ` ${listClass}` : ''}`));
+    }
+    if (isTable) {
+      current.groups.push(...rows);
+      root.replaceChildren(groupList({groups:current.groups},ctx));
+    } else {
+      const list = root.querySelector('.library-cards');
+      const fragment = document.createDocumentFragment();
+      if (first && !data.grouped && state.layout !== 'grid') fragment.append(recordHeader(ctx));
+      for (const row of rows) {
+        if (!data.grouped) { current.ids.push(String(row.id)); options.track?.(current.metadata,row,data); }
+        fragment.append(data.grouped ? groupCard(row,ctx) : recordCard(row,data.labels || {},data.cards?.[row.id],ctx));
+      }
+      list.append(fragment);
+    }
+    current.loaded += rows.length;
+    current.more = data.more;
+
+  }
+
+  async function query(restoreCount = 0, previous = null) {
+    if (denied || !state || route || page?.active) return;
+    request?.abort();
+    if (activePanel === 'filter' && !$('condition').hidden && !$('choice-panel').hidden) searchChoices();
+    const ctl = (request = new AbortController());
+    const { signal } = ctl;
+    const current = feed = {
+      hash:routeHash(state,null,model), origin:routeHash(state,null,model), start:state.offset,
+      ids:[], metadata:new Set(), total:0, loaded:0, groups:[], more:false,
+      extras:options.cardExtras?.({ signal,deny,el,button,icon }),
+    };
+    chips();
+    renderNotices();
+    $('flat')?.remove();
+    $('count').textContent = '正在查询…';
+    for (const id of ['dimension','result','paginator']) $(id).replaceChildren();
+    let busy = false;
+    const observer = new IntersectionObserver((entries) => {
+      if (!busy && entries.some((entry) => entry.isIntersecting && entry.target.isConnected)) load();
+    }, { rootMargin:'0px 0px 240px' });
+    signal.addEventListener('abort',() => observer.disconnect(), {once:true});
+    async function load() {
+      if (busy || signal.aborted) return;
+      busy = true;
+      observer.disconnect();
+      if ($('more')) { $('more').textContent='正在读取…'; $('more').disabled=true; }
+      try {
+        if (!current.loaded && previous && previous.hash === current.hash && previous.loaded === restoreCount) {
+          const snapshot = previous;
+          previous = null;
+          const start = Math.floor(snapshot.at / pageSize) * pageSize;
+          const page = await fetchPage(state, state.offset + start, signal);
+          if (signal.aborted) return;
+          if (!page.grouped && page.total === snapshot.total && page.items.length &&
+              page.items.every((row, i) => String(row.id) === snapshot.ids[start + i])) {
+            current.total = page.total;
+            current.grouped = false;
+            current.loaded = snapshot.loaded;
+            current.ids = snapshot.ids.slice(0, snapshot.loaded);
+            current.metadata = snapshot.metadata;
+            current.more = snapshot.more;
+            $('count').textContent = `${numeral(page.total)} 条记录`;
+            $('show-results').textContent = `查看 ${numeral(page.total)} 条结果`;
+            for (const last of snapshot.list.querySelectorAll('.resume-point')) last.classList.remove('resume-point');
+            $('result').replaceChildren(snapshot.list);
+            window.scrollTo(0, history.state?.y || 0);
+            options.remount?.(snapshot.list, current.extras);
+            pagination(current,load);
+            if ($('more')) observer.observe($('more'));
+            return;
+          }
+        }
+        do {
+          const data = await fetchPage(state, state.offset + current.loaded, signal);
+          if (signal.aborted) return;
+          if (state.offset && !current.loaded && !data.items?.length && !data.groups?.length)
+            return navigate({ ...state,offset:0 }, {replace:true});
+          addPage(current,data);
+          if (signal.aborted) return;
+        } while (current.more && current.loaded < restoreCount);
+        pagination(current,load);
+        if ($('more')) observer.observe($('more'));
+      } catch (error) {
+        if (signal.aborted) return;
+        const failure = el('div','empty error',error.message);
+        failure.setAttribute('role','alert');
+        if (current.loaded) {
+          failure.append(button('重试',load,'link'));
+          $('paginator').replaceChildren(failure);
+        } else {
+          $('count').textContent = '查询未完成';
+          $('dimension').replaceChildren();
+          failure.append(button('重试',() => query(),'link'));
+          $('result').replaceChildren(failure);
+        }
+      } finally { busy = false; }
+    }
+    await load();
+  }
+  $('refresh').onclick = () => {
+    if (state.offset) navigate({ ...state,offset:0 });
+    else query();
+  };
+
+  return connect();
+}
