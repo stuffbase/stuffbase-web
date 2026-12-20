@@ -1,7 +1,7 @@
 import { mountShell } from './shell.js';
 import { openSelect } from './select.js';
 import { savedQueries } from './saved.js';
-import { createProjection, defaultSelect, sampleFace } from './table.js';
+import { createProjection, sampleFace } from './table.js';
 import { fieldLabels, fieldPicker } from './fields.js';
 import {
   queryBody,
@@ -32,9 +32,7 @@ import { recordCard, groupCard, recordHeader } from './cards.js';
 
 async function readObject(ctx) {
   const { api, signal, route, model, views, detail } = ctx;
-  // Use a complete record already shown in this feed, never a projection.
-  // The object travels only with this click, not in history or the URL.
-  const item = ctx.row ?? (await api('get', [route.id], signal))[0];
+  const [item] = await api('get', [route.id], signal);
   if (signal.aborted) return;
   if (!item || String(item.id) !== route.id || !model.classes.some(c => c.name === item.type && !c.abstract))
     throw Error('没有找到这条记录。');
@@ -259,6 +257,14 @@ export function createExplorer(options = {}) {
         href: (s) => routeHash(s,null,model), getState: () => state });
       $('table').hidden = $('select').hidden = !model.select;
       savedQueriesUI = savedQueries({ model, el, button, icon, api, navigate, closeMenu,
+        onMatch(name) {
+          if (!state || route || page?.active || denied) return;
+          const type = names[state.class] || state.class;
+          $('heading').textContent = name || workspace.titleFor?.(state) || type;
+          $('query-class').hidden = !name || name === type;
+          $('query-class').textContent = type;
+          document.title = `${brand} · ${$('heading').textContent}`;
+        },
         href: s => routeHash(s,null,model), tell:workspace.tell, getState:() => state });
       $('connect').hidden = true;
       $('shell').hidden = false;
@@ -287,7 +293,21 @@ export function createExplorer(options = {}) {
     $('more-actions').setAttribute('aria-expanded',String(open));
     watchDismiss();
   }
-  $('more-actions').onclick = () => viewOptions(!actionsOpen());
+  $('more-actions').onclick = e => {
+    viewOptions(!actionsOpen());
+    if (actionsOpen() && !e.detail) $('view-actions').querySelector('button:enabled:not([hidden])')?.focus();
+  };
+  $('dismiss-actions').onclick = () => viewOptions(false);
+  $('view-actions').addEventListener('keydown', e => {
+    if (!actionsOpen() || !['ArrowUp','ArrowDown','Home','End'].includes(e.key)) return;
+    e.preventDefault();
+    const buttons = [...$('view-actions').querySelectorAll('button:enabled:not([hidden])')];
+    const index = buttons.indexOf(e.target) + (e.key === 'ArrowUp' ? -1 : 1);
+    buttons[e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length-1 : (index+buttons.length)%buttons.length]?.focus();
+  });
+  $('view-actions').addEventListener('click', e => {
+    if (actionsOpen() && e.target.closest('#layouts button')) viewOptions(false);
+  });
   function dismiss() {
     if (activePanel) {
       const trigger = $(activePanel);
@@ -398,14 +418,14 @@ export function createExplorer(options = {}) {
       loaded: route ? 0 : feed?.loaded || 0,
       pages: Number($('detail').querySelector('[data-pages]')?.dataset.pages || 0) }, '');
   }
-  function anchor(target, cls, text, row) {
+  function anchor(target, cls, text) {
     const a = el('a', cls, text);
     a.href = routeHash(state, target, model);
     a.dataset.id = target.id;
     a.onclick = (e) => {
       if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       e.preventDefault();
-      navigate(state, { item: target, row });
+      navigate(state, { item: target });
     };
     return a;
   }
@@ -421,13 +441,13 @@ export function createExplorer(options = {}) {
       leading.setAttribute('aria-controls','sidebar');
       leading.setAttribute('aria-expanded',String(narrow.matches ? $('shell').classList.contains('open') : !$('shell').classList.contains('folded')));
     }
-    $('count').hidden = $('more-actions').hidden = open;
+    $('context-line').hidden = $('more-actions').hidden = open;
     $('shell').classList.toggle('is-reading',open);
     $('topbar').hidden = false;
     $('group-section').hidden = open;
     $('filter-section').hidden = open;
     $('show-results').textContent = '查看结果';
-    savedQueriesUI.sync(state, open);
+    if (!state || open) savedQueriesUI.sync(state, open);
     document.querySelector('.actions').hidden = open;
     for (const id of ['panels','summary','result','paginator']) $(id).hidden = open;
     if (open) {
@@ -465,11 +485,9 @@ export function createExplorer(options = {}) {
     navigate(openCollection(state,group,model));
   }
 
-  function navigate(next, { replace = false, keepPanel = false, keepMenu = false, fromHistory = false, item, row, notices = [] } = {}) {
+  function navigate(next, { replace = false, keepPanel = false, keepMenu = false, fromHistory = false, item, notices = [] } = {}) {
     if (denied) return;
     viewOptions(false);
-    if (next.layout === 'table' && next.select === undefined)
-      next = { ...next, select:defaultSelect(next,model) };
     const hash = routeHash(next, item, model);
     if (!fromHistory && !replace && currentHash === hash) return;
     if (!fromHistory) remember();
@@ -510,10 +528,11 @@ export function createExplorer(options = {}) {
     if (!route && (changed || fromHistory)) showClass(selected());
     const saved = fromHistory ? history.state : null;
     workspace.sync(state, !!route);
+    if (!route) savedQueriesUI.sync(state,false);
     const resume = !item && fromHistory && feed?.cursorId && feed.hash === routeHash(state,null,model) ? feed : null;
     const resumeId = resume?.cursorId;
     const restoreCount = options.continuous ? Math.max(saved?.loaded || 0, resume ? resume.start - state.offset + resume.ids.indexOf(resumeId) + 1 : 0) : 0;
-    const done = route ? showItem(saved,row) : query(layoutOnly ? feed?.loaded : restoreCount, fromHistory && feed?.list ? feed : null);
+    const done = route ? showItem(saved) : query(layoutOnly ? feed?.loaded : restoreCount, fromHistory && feed?.list ? feed : null);
     const expected = currentHash;
     if (fromHistory) done.then(() => {
       if (denied || currentHash !== expected) return;
@@ -535,7 +554,7 @@ export function createExplorer(options = {}) {
     if (history.state?.depth) history.back();
     else navigate(state, {replace:true});
   }
-  async function showItem(saved,row) {
+  async function showItem(saved) {
     request?.abort();
     const ctl = (request = new AbortController());
     for (const id of ['result','paginator','chips','count','dimension']) $(id).replaceChildren();
@@ -562,7 +581,7 @@ export function createExplorer(options = {}) {
     readerNav();
     detail.textContent = '正在读取…';
     try {
-      await readItem({ ...cardContext(), route, row, api, navigate, deny,
+      await readItem({ ...cardContext(), route, api, navigate, deny,
         metadata: feed?.hash === routeHash(state,null,model) ? feed.metadata : undefined,
         turn: (dir) => $(dir < 0 ? 'prev-item' : 'next-item').click(),
         signal: ctl.signal, detail, notice: $('detail-notice'), restorePages: saved?.pages,
@@ -712,8 +731,9 @@ export function createExplorer(options = {}) {
     if ($('sort-panel').hidden) $('sort-rows').replaceChildren();
     drawActiveGroups();
     if (!state) return;
-    $('select').classList.toggle('used', !!state.select);
-    $('select').title = state.select ? `显示字段：${Object.keys(state.select).map(k=>label(state.select[k].field ?? state.select[k])).join('、') || '仅 ID'}` : '显示字段';
+    const selectedKeys = Object.values(state.select ?? {}).map(entry => label(entry.field ?? entry));
+    $('select').classList.toggle('used', selectedKeys.length > 0);
+    $('select').title = `显示字段：${selectedKeys.join('、') || '仅类型和 ID'}`;
     $('filter').disabled = !selected().fields.some(f => f.ops.length || expandable(f)) || fCount >= model.limits.filters;
     $('sort').disabled = !sortKeys(state, model).length && !canExpandSort();
     if (!$('sort-panel').hidden) drawSort();
@@ -859,6 +879,7 @@ export function createExplorer(options = {}) {
     for (const name of panels) {
       const open = name === id;
       $(name + '-panel').hidden = !open;
+      $(name + '-shade').hidden = !open;
       $(name).setAttribute('aria-expanded', String(open));
     }
     preferredMember = memberPath;
@@ -900,14 +921,22 @@ export function createExplorer(options = {}) {
   }
   for (const name of panels) {
     $(name).onclick = () => panel(activePanel === name ? null : name);
+    // Keep the shield mounted until click, not just pointerdown. Otherwise
+    // the tap that dismisses a sheet can also open a row underneath it.
+    const shade = el('div','panel-shade');
+    shade.id = name + '-shade';
+    shade.hidden = true;
+    shade.setAttribute('aria-hidden','true');
+    shade.onclick = dismiss;
+    $(name + '-panel').before(shade);
     const close = button('', dismiss, 'icon-only');
     close.setAttribute('aria-label', '关闭面板');
     close.append(icon('close'));
     $(name + '-panel').querySelector('.editor-head').append(close);
   }
   document.addEventListener('pointerdown', e => {
-    if (actionsOpen() && !e.target.closest('#view-actions,#more-actions')) viewOptions(false);
-    if (activePanel && !$(activePanel + '-panel').contains(e.target) && !$(activePanel).contains(e.target)) panel(null);
+    if (actionsOpen() && !e.target.closest('#view-actions,#more-actions,#dismiss-actions')) viewOptions(false);
+    if (activePanel && !e.target.closest('.panel-shade') && !$(activePanel + '-panel').contains(e.target) && !$(activePanel).contains(e.target)) panel(null);
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !document.querySelector('dialog[open]') && dismiss()) e.preventDefault();
@@ -1340,13 +1369,15 @@ export function createExplorer(options = {}) {
 
   function fetchPage(s, offset, signal) {
     const body = queryBody(s, { offset });
-    if (options.cards === false || (!model.browse && options.cards == null)) delete body.cards;
+    // Older hosts lack projections. They may send full data, but the default
+    // identity renderer never examines those fields. Do not request cards.
+    if (!model.select) delete body.select;
     return api('query',body,signal);
   }
 
   function cardContext(extras) {
     return { state, model, fieldFor, label, names, numeral, el, icon, button, anchor, views, ...extras,
-      sampleFace: state.select ? sampleFace : undefined,
+      sampleFace: Object.keys(state.select ?? {}).length ? sampleFace : undefined,
       sortBy(key) {
         const current = state.sort.find(rule=>rule.field===key);
         const sort = state.sort.filter(rule=>rule.field!==key);
@@ -1439,7 +1470,7 @@ export function createExplorer(options = {}) {
         root.replaceChildren(empty);
         return;
       }
-      if (!data.grouped && state.select) {
+      if (!data.grouped && (state.layout === 'table' || Object.keys(state.select ?? {}).length)) {
         current.projection = createProjection(ctx);
         root.append(current.projection.element);
       } else if (!isTable) root.append(el('ul',`library-cards is-${state.layout || 'list'}${data.grouped ? ' covers' : listClass ? ` ${listClass}` : ''}`));

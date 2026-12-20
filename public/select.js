@@ -18,8 +18,7 @@ export function openSelect({ container, state, model, el, button, icon, label, n
   status.setAttribute('role', 'status');
   const actions = el('div', 'select-actions');
   const commit = button('应用', () => apply(draft), 'primary select-apply');
-  actions.append(button('恢复默认', () => apply(undefined), 'link'),
-    button('仅 ID', () => apply({}), 'link'), commit);
+  actions.append(button('仅类型和 ID', () => apply(undefined), 'link'), commit);
   container.replaceChildren(path, options, search, fields, status, actions);
 
   function update() {
@@ -29,7 +28,7 @@ export function openSelect({ container, state, model, el, button, icon, label, n
     if (types) types.disabled = !valid;
     const count = Object.keys(draft).length;
     status.textContent = !valid ? `请检查预览条数与字段数量（最多 ${model.select.nodes} 项）`
-      : count ? `已选 ${count} 个根字段 · 按勾选顺序显示` : '未选字段时仅显示 ID';
+      : count ? `已选 ${count} 个根字段 · 按勾选顺序显示` : '未选字段时仅显示类型和 ID';
   }
 
   function relationOptions(level) {

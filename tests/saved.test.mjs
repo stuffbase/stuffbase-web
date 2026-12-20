@@ -122,7 +122,7 @@ test('named save, late reply after navigation, rename and explicit delete confir
   ui.get('saved-name').value = '  读书  ';
   const saving = ui.submit();
   await ui.submit();
-  assert.deepEqual(posts, [{ action: 'save', name: '读书', layout: 'list', query: base }]);
+  assert.deepEqual(posts, [{ action: 'save', name: '读书', layout: 'list', query: { ...base,select:{} } }]);
   ui.sync({ ...base, layout: 'grid' });
   deferred.resolve({ items: [saved] });
   await saving;

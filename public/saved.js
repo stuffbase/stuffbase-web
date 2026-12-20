@@ -6,7 +6,7 @@ const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
 
 // Filter and sort object keys can come back in a different order. Arrays and
 // select aliases (at every level) are ordered and must never be sorted.
-function identity({ class: type, filters, groups, sort, offset, search, select, layout = 'list' }) {
+function identity({ class: type, filters, groups, sort, offset, search, select = {}, layout = 'list' }) {
   return JSON.stringify({ type, filters, groups, sort, offset, search, select, layout }, (key, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     if (key === 'select') return Object.entries(value);
@@ -29,11 +29,19 @@ function replay({ query, layout }, model) {
   } catch { /* Keep the entry manageable even after a schema change. */ }
 }
 
-export function savedQueries({ model, el, button, icon, api, href, navigate, closeMenu, tell, getState }) {
+export function savedQueries({ model, el, button, icon, api, href, navigate, closeMenu, tell, getState, onMatch }) {
   if (model.savedQueries !== true) return { sync() {}, clear() {} };
   const section = $('saved-section'), star = $('save-query');
   const head = el('div', 'rail-head'), list = el('ul');
-  head.append(el('span', 'rail-label', '已保存的查询'));
+  const toggle = button('已保存的查询', () => {
+    list.hidden = !list.hidden;
+    toggle.setAttribute('aria-expanded',String(!list.hidden));
+  }, 'saved-toggle');
+  toggle.setAttribute('aria-expanded','true');
+  toggle.setAttribute('aria-controls','saved-list');
+  const size = el('span','saved-size');
+  toggle.append(size, icon('arrow'));
+  head.append(toggle);
   list.id = 'saved-list';
   section.replaceChildren(head, list);
   section.hidden = false;
@@ -57,6 +65,7 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
     star.title = active ? `管理已保存的查询：${active.name}` : '保存当前查询';
     star.setAttribute('aria-label', star.title);
     star.setAttribute('aria-pressed', String(!!active));
+    onMatch?.(active?.name);
   }
 
   function sync(state, reading) {
@@ -118,6 +127,12 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
           new Set(items.map(item => item.id)).size !== items.length)
         throw Error('保存列表无效，请重新加载。');
       entries = items.map(row);
+      size.textContent = String(items.length);
+      if (body?.action === 'save') {
+        list.hidden = false;
+        list.scrollTop = 0;
+        toggle.setAttribute('aria-expanded','true');
+      }
       ready = true;
       dialog?.close();
       list.replaceChildren(...entries.map(entry => entry.li));
@@ -142,7 +157,7 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
       const state = getState();
       if (!state || identity(state) !== current) return;
       const { layout = 'list', ...query } = state;
-      saved = { query, layout };
+      saved = { query: { ...query, select:query.select ?? {} }, layout };
       if (!replay(saved, model)) return tell('查询已失效或超出限制，无法保存。');
     }
     let removing = false;

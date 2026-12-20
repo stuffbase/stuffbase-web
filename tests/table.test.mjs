@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createProjection, defaultSelect, sampleFace } from '../public/table.js';
+import { createProjection, sampleFace } from '../public/table.js';
 import { resolveField } from '../public/state.js';
 
 function el(tag, className = '', text = '') {
@@ -49,12 +49,10 @@ function context(layout, shape = select) {
   };
 }
 
-test('table defaults follow declared scalar order and omit reverse fields, collections and unsupported kinds', () => {
-  const keys = ['Box.tags.count','Box.name','Box.on','Box.part','Box.a'];
-  assert.deepEqual(Object.entries(defaultSelect({class:'Box'}, model)), keys.map(k => [k,k]));
+test('changing to a table never adds columns', () => {
   const ctx = context('table');
   delete ctx.state.select;
-  assert.deepEqual(all(createProjection(ctx).element,'th').slice(1).map(n => n.dataset.field), keys);
+  assert.equal(all(createProjection(ctx).element,'th').length, 1);
   assert.equal(all(createProjection(context('table',{})).element,'th').length, 1);
 });
 

@@ -1,12 +1,5 @@
 import { description, numberText } from './format.js';
-import { resolveField, selectableScalar, validAlias } from './state.js';
-
-export function defaultSelect(state, model) {
-  const fields = model.classes.find(type => type.name === state.class)?.fields ?? [];
-  const count = Math.min(5, model.select?.nodes ?? 5);
-  return Object.fromEntries(fields.filter(f => !f.reverse && f.key !== 'type' && selectableScalar(f)
-    && (!model.select || validAlias(f.key, model))).slice(0, count).map(f => [f.key, f.key]));
-}
+import { resolveField } from './state.js';
 
 // Aliases address the payload only. Labels, navigation and query operations use
 // schema paths. A narrowed class can expose values unavailable to the root query.
@@ -38,7 +31,7 @@ function display(value, meta, ctx) {
 // Mosaic tiles live inside a button: no nested anchors or filter controls.
 export function sampleFace(item, ctx) {
   const face = ctx.el('span', 'cover-copy schema-face');
-  const select = ctx.state.select ?? defaultSelect(ctx.state, ctx.model);
+  const select = ctx.state.select ?? {};
   let shown = 0;
   for (const { steps } of columns(ctx, select)) {
     let value = item;
@@ -93,7 +86,7 @@ function cell(root, column, ctx) {
     const step = steps[index];
     const value = parent.data?.[step.alias];
     const page = Array.isArray(value?.items);
-    if (page) {
+    if (page && (ctx.state.layout === 'table' || refs.length || !value.items.length || value.total > value.items.length)) {
       const summary = lineFor(refs);
       summary.append(el('small', 'projection-total', `共 ${numberText(value.total)} 项`));
       box.append(summary);
@@ -133,8 +126,8 @@ function cell(root, column, ctx) {
 }
 
 export function createProjection(ctx) {
-  const { state, model, el, names, anchor } = ctx;
-  const fields = [...columns(ctx, state.select ?? defaultSelect(state, model))];
+  const { state, el, names, anchor } = ctx;
+  const fields = [...columns(ctx, state.select ?? {})];
   const table = state.layout === 'table';
   const element = el(table ? 'div' : 'ul', `library-cards projection projection-${state.layout || 'list'}`);
   const body = table ? el('tbody') : element;
@@ -155,6 +148,7 @@ export function createProjection(ctx) {
       const id = String(item.id);
       const row = el(table ? 'tr' : 'li', 'record');
       row.dataset.id = id;
+      row.dataset.type = item.type;
       const title = anchor({ id }, 'record-open', `${names[item.type] || item.type} #${id}`);
       if (table) {
         const th = el('th');

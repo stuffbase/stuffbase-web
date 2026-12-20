@@ -73,7 +73,7 @@ test('named DOM renderers work recursively but faces remain visual only', () => 
   tasks.toggle();
   assert.deepEqual(all(detail, 'strong').map(n => n.textContent), ['a', 'b']);
   const face = view.face(item, { ...ctx, views });
-  assert.match(face.textContent, /short:a/);
+  assert.equal(face.textContent,'Batch #42');
   assert.equal(all(face, 'strong').length, 0);
 });
 
@@ -83,7 +83,7 @@ test('a single native link covers the entire list item or grid card', () => {
     assert.equal(node.children.length,1);
     assert.equal(all(node,'a').length,1);
     assert.deepEqual(node.children[0].route,{ id:'42' });
-    assert.match(node.textContent,/ID:a/);
+    assert.equal(node.textContent,'Batch #42');
     assert.equal(all(node,'details').length,0);
   }
 });
@@ -114,7 +114,8 @@ test('group samples reuse the type face without nesting interactive links in the
   const row = groupCard(group, { ...ctx, state: { groups: [], class: 'Batch' },
     button: () => el('button'), open() {},
   });
-  assert.match(row.textContent, /ID:a/);
+  assert.doesNotMatch(row.textContent,/ID:a/);
+  assert.match(row.textContent,/Batch #42/);
   assert.equal(all(row, 'a').length, 0);
   assert.equal(all(row, 'details').length, 0);
   assert.equal(all(row, 'span').filter(n => n.className === 'mosaic-tile').length, 1);

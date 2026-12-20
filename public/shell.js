@@ -102,19 +102,20 @@ export function mountShell(brand, icon) {
               <h1 id="heading"></h1>
               <button id="save-query" class="icon-only" hidden aria-label="保存当前查询"></button>
             </div>
-            <span id="count" role="status"></span>
+            <div id="context-line"><span id="query-class" hidden></span><span id="count" role="status"></span></div>
           </div>
           <button id="more-actions" class="icon-only" aria-label="显示选项" aria-expanded="false" aria-controls="view-actions"></button>
           <div class="actions" id="view-actions" role="group" aria-label="显示选项">
             <button id="select" hidden aria-label="显示字段" aria-expanded="false" aria-controls="select-panel"><span>字段</span></button>
-            <button id="sort" class="icon-only" aria-label="排序" aria-expanded="false" aria-controls="sort-panel"></button>
+            <button id="sort" class="icon-only" aria-label="排序" aria-expanded="false" aria-controls="sort-panel"><span>排序</span></button>
             <div id="layouts" role="group" aria-label="展示方式">
-              <button class="icon-only" id="grid" title="卡片视图" aria-label="卡片视图"></button>
-              <button class="icon-only" id="list" title="列表视图" aria-label="列表视图"></button>
-              <button class="icon-only" id="table" hidden title="表格视图" aria-label="表格视图"></button>
+              <button class="icon-only" id="list" title="列表视图" aria-label="列表视图"><span>列表</span></button>
+              <button class="icon-only" id="grid" title="卡片视图" aria-label="卡片视图"><span>卡片</span></button>
+              <button class="icon-only" id="table" hidden title="表格视图" aria-label="表格视图"><span>表格</span></button>
             </div>
-            <button id="refresh" class="icon-only" aria-label="刷新" title="从服务重新查询"></button>
+            <button id="refresh" class="icon-only" aria-label="刷新" title="从服务重新查询"><span>刷新</span></button>
           </div>
+          <div id="dismiss-actions" aria-hidden="true"></div>
           <div id="detail-actions" hidden>
             <button id="prev-item" class="icon-only" aria-label="上一条" title="上一条（←）" hidden></button>
             <span id="item-position"></span>

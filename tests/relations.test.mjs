@@ -57,7 +57,7 @@ test('one lazy group for all source types, paged projection and typed navigation
   await toggle(true);
   assert.equal(calls[0].action, 'query');
   assert.deepEqual(calls[0].body, { class: 'Person', ids: [item.id], select: { related: {
-    field: '<Asset.owner[Asset]', limit: 5, offset: 0, select: { summary: 'Asset.serial' },
+    field: '<Asset.owner[Asset]', limit: 5, offset: 0, select: {},
   } } });
   await click('下一页');
   assert.equal(calls[1].body.select.related.offset, 5);
@@ -66,7 +66,7 @@ test('one lazy group for all source types, paged projection and typed navigation
   const [link] = find('a');
   assert.equal(link.id, '6');
   assert.equal(link.key, '<Asset.owner[Asset]');
-  assert.match(link.textContent, /T-6/);
+  assert.doesNotMatch(link.textContent, /T-6/);
   picker.value = 'Tool';
   await picker.onchange();
   assert.equal(calls[2].body.select.related.offset, 0);

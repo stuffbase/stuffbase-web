@@ -67,7 +67,8 @@ export function queryBody(state, { choices, limit = pageSize, offset } = {}) {
   const body = { class: state.class, filters, limit, offset: offset ?? (choices ? 0 : state.offset) };
   if (search) body.search = search;
   if (choices) return { ...body, choices };
-  return { ...body, groups, sort, ...(select === undefined ? { cards: true } : { select }) };
+  // Omission means full records in the Rust API, but identity only in Web.
+  return { ...body, groups, sort, select: select ?? {} };
 }
 
 const utf8 = new TextEncoder();

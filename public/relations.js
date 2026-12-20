@@ -57,11 +57,8 @@ function mountGroup(section, item, fields, saved, ctx) {
     const source = model.classes.find(c => c.name === current.reverse.source);
     const scalars = source.fields.filter(f => !f.many && !f.reverse && f.key !== 'type');
     summaries = scalars.filter(f => ['Text','Token','UInt','DateTime','Bool'].includes(f.kind));
-    const first = summaries.find(f => ['Text','Token'].includes(f.kind))
-      ?? summaries.find(f => f.kind === 'DateTime');
     preview.replaceChildren(option('', '仅编号'), ...summaries.map(f => option(f.key, caption(f))));
-    preview.value = previous.preview === '' || summaries.some(f => f.key === previous.preview)
-      ? previous.preview : first?.key ?? '';
+    preview.value = summaries.some(f => f.key === previous.preview) ? previous.preview : '';
     orders = new Map();
     order.replaceChildren(option('', '按编号'));
     for (const f of scalars.filter(f => f.sortable)) {
@@ -77,7 +74,9 @@ function mountGroup(section, item, fields, saved, ctx) {
   }
   const prior = saved.get(current.key);
   let explicitPreview = prior?.explicitPreview === 'true';
-  configure(prior ?? {});
+  // Older links also recorded the previously auto-picked preview. Only
+  // restore an explicit choice, never promote an old guess to a selection.
+  configure({preview:explicitPreview ? prior.preview : undefined, order:prior?.order});
   preview.onchange = () => { explicitPreview = true; return load(0); };
   order.onchange = () => load(0);
   picker.onchange = () => {

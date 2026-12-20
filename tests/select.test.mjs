@@ -32,12 +32,13 @@ const edge = { field: back, class: 'Tool', limit: 3, offset: 0,
     'Asset.serial': 'Asset.serial', owner: 'Asset.owner', flat: 'Asset.owner>Person.serial' } };
 const replay = (state, m = model) => fromHash(hashFor(state, m), m);
 
-test('default, ID-only, table and grid layouts have independent projection semantics', () => {
+test('all layouts default to exactly the same identity-only query', () => {
   assert.ok(!('select' in tool));
-  assert.equal(queryBody(tool).cards, true);
+
   for (const state of [tool, { ...tool, layout: 'grid' }, { ...tool, layout: 'table' },
     { ...tool, select: {} }, { ...tool, layout: 'table', select: {} }]) {
     assert.deepEqual(replay(state), state);
+    assert.deepEqual(queryBody(state), { ...tool, limit: 40, select: {} });
   }
   assert.deepEqual(queryBody({ ...tool, select: {} }), { ...tool, limit: 40, select: {} });
   const old = { ...model, select: undefined };
@@ -138,8 +139,7 @@ test('editing a nested draft never changes the original and applies fields in cl
   assert.deepEqual(Object.keys(result['Tool.parts'].select), ['Tool.on', 'Asset.serial']);
   assert.equal(result['Tool.parts'].limit, 2);
   assert.deepEqual(state.select['Tool.parts'], { field: 'Tool.parts', limit: 3, select: {} });
-  container.find(node => node.text === '仅 ID').click();
-  assert.deepEqual(result, {});
-  container.find(node => node.text === '恢复默认').click();
+  container.find(node => node.text === '仅类型和 ID').click();
   assert.equal(result, undefined);
+  assert.deepEqual(queryBody({...tool,select:result}).select,{});
 });
