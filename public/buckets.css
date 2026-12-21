@@ -5,10 +5,11 @@
 .bucket-head,.bucket-list .bucket {
   display:grid; align-items:center; text-align:left; width:100%; gap:var(--md);
   grid-template-columns:minmax(0,1fr) 80px 17px;
-  border:0; border-bottom:1px solid var(--line); border-radius:0; padding:14px 6px;
+  border:0; border-bottom:1px solid var(--line); border-radius:0; padding:var(--lg) var(--md);
   overflow-wrap:anywhere;
 }
-.bucket-head { padding-block:9px; background:var(--rail); color:var(--muted); font-size:var(--body); }
+.bucket-head { padding-block:10px; background:var(--rail); color:var(--muted); font-size:var(--meta); font-weight:500; }
+.bucket-list .bucket { font-size:15px; line-height:1.5; font-weight:400; }
 @media (min-height:540px) {
   .bucket-head { position:sticky; top:0; z-index:1; }
   .bucket-list .bucket { scroll-margin-top:100px; }
@@ -16,7 +17,7 @@
 .bucket-list .bucket:hover { background:var(--subtle); border-color:var(--line); color:var(--accent); }
 .bucket-list .bucket svg { color:#95a3a5; }
 .bucket-list .number,.bucket-count { text-align:right; }
-.bucket-list .number { font-weight:600; }
+.bucket-list .number { font-weight:500; font-size:var(--body); color:var(--ink); }
 .bucket-columns,.bucket-list .bucket-name {
   display:grid; grid:var(--layout,auto / auto-flow minmax(0,1fr)); gap:8px 16px;
 }
@@ -25,7 +26,7 @@
 .bucket-list .part::before { display:var(--labels,none); content:attr(data-axis); color:var(--muted); font-size:var(--meta); }
 .bucket-list .axis-value { display:flex; flex-wrap:wrap; align-items:baseline; min-width:0; }
 .bucket-list .axis-id,.bucket-list .absent { color:var(--muted); }
-.bucket-list .axis-id { white-space:pre-wrap; font:var(--meta)/1.5 var(--mono); }
+.bucket-list .axis-id { white-space:pre-wrap; font-size:var(--meta); line-height:1.5; }
 .bucket-list .axis-text {
   display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3;
   overflow:hidden; white-space:pre-wrap; min-width:0;
@@ -35,11 +36,11 @@
 .bucket-list.many-columns > * { --layout:var(--stack); --labels:grid; --columns:none; }
 .bucket-list .part,.bucket-list .bucket-name,.bucket-list .bucket-columns { min-width:0; }
 .bucket-list .axis-id { max-width:100%; overflow-wrap:anywhere; }
-.bucket .group-cover {
-  display:grid; place-items:center; width:100%; aspect-ratio:4/3;
-  color:var(--muted); background:var(--subtle);
-}
-.bucket .group-cover svg { width:32px; height:32px; }
+.bucket .group-cover { display:flex; align-items:center; justify-content:flex-start; color:var(--accent); }
+.bucket .group-cover svg { width:20px; height:20px; }
+.library-cards.covers .bucket:has(.group-cover) { padding:var(--lg); background:var(--rail); gap:var(--sm); }
+.library-cards.covers .bucket:has(.group-cover):hover { background:var(--tint); }
+.library-cards.covers .bucket:has(.group-cover) .number { margin-top:auto; padding:0; font-size:var(--body); }
 .bucket .group-position::after { content:counter(list-item); }
 .bucket .group-cover + .bucket-name { min-width:0; max-width:100%; overflow-wrap:anywhere; }
 

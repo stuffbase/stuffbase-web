@@ -1,7 +1,7 @@
 import { mountShell } from './shell.js';
 import { contextTabs, openSelect } from './select.js';
 import { savedQueries } from './saved.js';
-import { createProjection, sampleFace } from './table.js';
+import { createProjection, projectedSummary, sampleFace } from './table.js';
 import { fieldLabels, fieldPicker } from './fields.js';
 import {
   queryBody,
@@ -157,6 +157,8 @@ export function createExplorer(options = {}) {
       document.title = `${brand} · 浏览`;
       for (const id of [
         'detail',
+        'peer-list',
+        'peers-head',
         'detail-notice',
         'notice-bar',
         'result',
@@ -448,8 +450,8 @@ export function createExplorer(options = {}) {
     $('context-line').hidden = $('more-actions').hidden = open;
     $('shell').classList.toggle('is-reading',open);
     $('topbar').hidden = false;
-    $('group-section').hidden = open;
-    $('filter-section').hidden = open;
+    $('group-section').hidden = $('filter-section').hidden = false;
+    if (!open) clearPeers();
     $('show-results').textContent = '查看结果';
     if (!state || open) savedQueriesUI.sync(state, open);
     document.querySelector('.actions').hidden = open;
@@ -529,7 +531,8 @@ export function createExplorer(options = {}) {
     if (!keepPanel) panel(null);
     if (!keepMenu) closeMenu();
     reading(!!route);
-    if (!route && (changed || fromHistory)) showClass(selected());
+    if (changed || fromHistory) showClass(selected());
+    if (route) chips();
     const saved = fromHistory ? history.state : null;
     workspace.sync(state, !!route);
     if (!route) savedQueriesUI.sync(state,false);
@@ -561,29 +564,32 @@ export function createExplorer(options = {}) {
   async function showItem(saved) {
     request?.abort();
     const ctl = (request = new AbortController());
-    for (const id of ['result','paginator','chips','count','dimension']) $(id).replaceChildren();
+    for (const id of ['result','paginator','count','dimension']) $(id).replaceChildren();
     const detail = $('detail');
     $('heading').textContent = `#${route.id}`;
     document.title = `${brand} · #${route.id}`;
     $('item-position').textContent = '';
     $('prev-item').hidden = $('next-item').hidden = true;
-    if (saved && !route.via && !feed && Number.isSafeInteger(saved.cursor) && saved.cursor >= state.offset) {
+    if (feed?.hash !== routeHash(state,null,model)) clearPeers();
+    detail.textContent = '正在读取…';
+    if (!route.via && feed?.hash !== routeHash(state,null,model) &&
+      ((Number.isSafeInteger(saved?.cursor) && saved.cursor >= state.offset) || wide.matches)) {
       // Refresh has no in-memory feed. Rebuild only the containing page and
       // check its ID at the old rank rather than trusting a stale index.
       try {
-        const start = Math.floor(saved.cursor / pageSize) * pageSize;
+        const start = Number.isSafeInteger(saved?.cursor) && saved.cursor >= state.offset
+          ? Math.floor(saved.cursor / pageSize) * pageSize : state.offset;
         const data = await fetchPage(state,start,ctl.signal);
         if (ctl.signal.aborted) return;
-        if (!data.grouped && String(data.items[saved.cursor - start]?.id) === route.id) {
+        if (!data.grouped && data.items.some(item=>String(item.id) === route.id)) {
           const hash = routeHash(state,null,model);
           feed = { hash, origin:hash, start, total:data.total, metadata:new Set(),
-            ids:data.items.map((row) => String(row.id)), loaded:0 };
+            ids:data.items.map((row) => String(row.id)), peers:pageEntries(data.items), loaded:0 };
           for (const row of data.items) options.track?.(feed.metadata,row,data);
         }
       } catch { if (ctl.signal.aborted) return; }
     }
     readerNav();
-    detail.textContent = '正在读取…';
     try {
       await readItem({ ...cardContext(), route, api, navigate, deny,
         metadata: feed?.hash === routeHash(state,null,model) ? feed.metadata : undefined,
@@ -1323,14 +1329,67 @@ export function createExplorer(options = {}) {
     if (parts.length) bar.append(...parts);
   }
 
-  // Keep the order of a reading session in memory. Indexed IDs, never a second
-  // copy of the library, allow previous/next across loaded batches.
+  // Only keep short display strings from the explicitly projected page. Never
+  // fetch extra objects, inspect detail data or persist row text in history.
+  function pageEntries(items) {
+    const summary = projectedSummary(cardContext(),3);
+    return items.map(item => {
+      const id = String(item.id);
+      const title = `${names[item.type] || item.type} #${id}`;
+      return {id,title,values:summary(item)};
+    });
+  }
+  const wide = matchMedia('(min-width: 1180px)');
+  let visiblePeers;
+  function clearPeers() {
+    visiblePeers = undefined;
+    $('peers').hidden = true;
+    $('peer-list').replaceChildren();
+    $('shell').classList.remove('has-peers');
+  }
+  function syncPeers() {
+    if (denied || !route || !wide.matches || !feed?.peers?.length ||
+        feed.hash !== routeHash(state,null,model) || !feed.cursorId) return clearPeers();
+    const list = $('peer-list');
+    if (visiblePeers !== feed.peers) {
+      visiblePeers = feed.peers;
+      $('peers-head').textContent = `${names[state.class] || state.class} · ${numeral(feed.total)} 条`;
+      list.replaceChildren(...visiblePeers.map(({id,title,values}) => {
+        const a = anchor({id},'peer','');
+        a.append(el('span','peer-title',values[0] || title));
+        if (values.length) a.append(el('span','peer-id',title));
+        if (values.length > 1) a.append(el('span','peer-copy',values.slice(1).join(' · ')));
+        a.onclick = event => {
+          if (event.button || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+          event.preventDefault();
+          // Like previous/next, switching siblings should not make a long
+          // history trail. A followed link still has its own Back destination.
+          if (id !== route.id || route.via) navigate(state,{item:{id},replace:true});
+        };
+        return a;
+      }));
+    }
+    $('peers').hidden = false;
+    $('shell').classList.add('has-peers');
+    for (const a of list.children) {
+      if (a.dataset.id !== feed.cursorId) a.removeAttribute('aria-current');
+      else {
+        a.setAttribute('aria-current',route.via ? 'location' : 'page');
+        const y = a.offsetTop - list.scrollTop;
+        if (y < 0 || y + a.offsetHeight > list.clientHeight)
+          list.scrollTop = a.offsetTop - (list.clientHeight - a.offsetHeight)/2;
+      }
+    }
+  }
+  wide.addEventListener('change',syncPeers);
+
   function readerNav() {
     const index = !route.via && feed?.hash === routeHash(state,null,model) ? feed.ids.indexOf(route.id) : -1;
     if (index >= 0) {
       feed.cursorId = route.id;
       history.replaceState({ ...history.state, cursor:feed.start + index },'');
     }
+    syncPeers();
     $('item-position').textContent = index < 0 ? '' : `${numeral(feed.start + index + 1)} / ${numeral(feed.total)}`;
     for (const [name, direction] of [['prev-item',-1],['next-item',1]]) {
       const btn = $(name);
@@ -1356,6 +1415,7 @@ export function createExplorer(options = {}) {
             feed.list = null;
             feed.hash = routeHash(next,null,model);
             feed.ids = res.items.map(o => String(o.id));
+            feed.peers = pageEntries(res.items);
             feed.total = res.total;
             feed.metadata = new Set();
             for (const row of res.items) options.track?.(feed.metadata,row,res);
@@ -1383,12 +1443,12 @@ export function createExplorer(options = {}) {
   }
 
   document.addEventListener('keydown', (event) => {
-    if (denied || !state || page?.active || event.defaultPrevented || event.isComposing ||
+    if (denied || !state || page?.active || activePanel || event.defaultPrevented || event.isComposing ||
         event.ctrlKey || event.metaKey || event.altKey || $('shell').classList.contains('open') ||
         document.querySelector('dialog[open]') || event.target.closest('input,select,textarea,[contenteditable]')) return;
-    if (event.key === '/' && model.browse && !route) {
+    if (event.key === '/' && model.browse && (!route || $('sidebar').getClientRects().length)) {
       event.preventDefault();
-      if (narrow.matches || $('shell').classList.contains('folded')) $('menu').click();
+      if (!route && (narrow.matches || $('shell').classList.contains('folded'))) $('menu').click();
       $('search').focus();
       $('search').select();
       return;
@@ -1475,6 +1535,7 @@ export function createExplorer(options = {}) {
     if (!first && (data.grouped !== current.grouped || data.total !== current.total || !rows.length))
       throw Error('资料范围已改变，请刷新后继续。');
     const ctx = cardContext(current.extras);
+    if (first && !data.grouped && !options.continuous) current.peers = pageEntries(rows);
     const root = $('result');
     const isTable = data.grouped && state.layout !== 'grid';
     const listClass = options.listClass?.(state);

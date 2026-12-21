@@ -83,6 +83,22 @@ try {
   await page.locator('.record[data-id="2"] .record-open').click();
   await page.locator('article.schema-detail[data-id="2"]').waitFor();
   const details = page.locator('#detail');
+  assert.equal(await page.isVisible('#sidebar'),true);
+  assert.equal(await page.locator('#peer-list .peer').count(),2);
+  assert.deepEqual(await page.locator('#peer-list .peer').allTextContents(),['Tool #1','Tool #2']);
+  await page.click('#peer-list a[data-id="1"]');
+  await details.locator('article[data-id="1"]').waitFor();
+  assert.equal(await page.locator('.peer[aria-current=page]').getAttribute('data-id'),'1');
+  await page.click('#next-item');
+  await details.locator('article[data-id="2"]').waitFor();
+  for (const width of [320,860,861,1024,1179,1180,1440,1920,1280]) {
+    await page.setViewportSize({width,height:850});
+    await page.waitForFunction(w=>document.querySelector('#peers').hidden === (w < 1180),width);
+    assert.equal(await page.isVisible('#sidebar'),width>860);
+    assert.equal(await page.isVisible('#peers'),width>=1180);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.ok((await page.locator('#reader').boundingBox()).width>=Math.min(width-32,500));
+  }
   await details.getByText('T-02',{exact:true}).waitFor();
   await details.locator('summary').first().click();
   await details.getByText('北区',{exact:true}).waitFor();
@@ -268,6 +284,17 @@ try {
   await page.locator('.projection tr[data-id="1"]').waitFor();
   assert.equal(new URL(page.url()).hash,savedHash);
   assert.equal(await page.getAttribute('#save-query','aria-pressed'),'true');
+  await page.click('.projection .record[data-id="1"] .record-open');
+  await details.locator('article[data-id="1"]').waitFor();
+  await page.locator('#saved-list a[aria-current=location]').waitFor();
+  assert.equal(await page.isVisible('#chips .edit'),true);
+  assert.equal(await page.inputValue('#search'),'T-0');
+  await page.reload();
+  await page.locator('#peer-list a[aria-current=page]').waitFor();
+  await shot('panes');
+  await link.click();
+  await page.locator('.projection tr[data-id="1"]').waitFor();
+  assert.equal(new URL(page.url()).hash,savedHash);
   await page.click('#group');
   const grouped = await untilQuery(() => page.click('#group-fields .axis[value="Asset.location.room"]'));
   assert.equal(grouped.grouped,true);

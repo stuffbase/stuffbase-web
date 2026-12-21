@@ -94,6 +94,10 @@ export function mountShell(brand, icon) {
         <button class="mobile primary" id="show-results">查看结果</button>
       </aside>
       <button id="scrim" tabindex="-1" aria-label="收起侧栏"></button>
+      <nav id="peers" aria-label="当前页记录" hidden>
+        <div id="peers-head"></div>
+        <div id="peer-list"></div>
+      </nav>
       <main id="content">
         <header id="topbar">
           <button id="menu" class="icon-only" aria-label="搜索、已保存的查询与筛选" aria-controls="sidebar" aria-expanded="false"></button>

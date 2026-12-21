@@ -88,7 +88,7 @@ test('full link, defaults, ordered nested columns and exact query match, never a
   }
   ui.sync(state, true);
   assert.equal(ui.star.hidden, true);
-  assert.equal(second['aria-current'], undefined);
+  assert.equal(second['aria-current'], 'location');
 });
 
 test('invalid entries stay manageable but cannot navigate or match a default query', async t => {

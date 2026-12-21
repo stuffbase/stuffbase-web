@@ -133,11 +133,11 @@
 .schema-row .schema-atom {
   display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden;
 }
-.schema-detail { max-width:72ch; margin-inline:auto; padding-block:12px; }
+.schema-detail { min-width:0; margin-inline:auto; padding-block:12px; }
 .schema-detail .schema-fields { gap:10px 16px; }
 .schema-detail .schema-value > .schema-fields { border-inline-start:2px solid var(--line); padding-inline-start:12px; }
-.schema-relations { margin-top:28px; overflow-wrap:anywhere; }
-.schema-relations h3 { font-size:var(--title); margin-bottom:8px; }
+.schema-relations { margin-top:32px; overflow-wrap:anywhere; }
+.schema-relations h3 { font-size:var(--title); font-weight:600; margin-bottom:var(--sm); }
 .schema-relations details { border-top:1px solid var(--line); padding-block:10px; }
 .schema-relations summary { cursor:pointer; font-weight:600; }
 .relation-controls { display:flex; flex-wrap:wrap; align-items:center; gap:var(--sm); margin-top:10px; font-size:var(--body); }

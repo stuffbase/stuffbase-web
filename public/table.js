@@ -28,23 +28,32 @@ function display(value, meta, ctx) {
   return preview(String(description(meta, { op:'eq', value }, ctx.views)));
 }
 
+// Keep the selected order and use the same formatters as the full page.
+export function projectedSummary(ctx, limit) {
+  const selected = [...columns(ctx, ctx.state.select ?? {})];
+  return item => {
+    const lines = [];
+    for (const { steps } of selected) {
+      let value = item;
+      for (const { alias } of steps) {
+        value = value?.data?.[alias];
+        if (value?.items) value = value.items[0];
+      }
+      if (value == null) continue;
+      const text = value.id != null ? `#${value.id}` : display(value, steps.at(-1).meta, ctx);
+      lines.push(text);
+      if (lines.length === limit) break;
+    }
+    return lines;
+  };
+}
+
 // Mosaic tiles live inside a button: no nested anchors or filter controls.
 export function sampleFace(item, ctx) {
   const face = ctx.el('span', 'cover-copy schema-face');
-  const select = ctx.state.select ?? {};
-  let shown = 0;
-  for (const { steps } of columns(ctx, select)) {
-    let value = item;
-    for (const { alias } of steps) {
-      value = value?.data?.[alias];
-      if (value?.items) value = value.items[0];
-    }
-    if (value == null) continue;
-    const text = value.id != null ? `#${value.id}` : display(value, steps.at(-1).meta, ctx);
-    face.append(ctx.el('span', shown ? 'cover-mini-body' : 'cover-mini-title', text));
-    if (++shown === 2) break;
-  }
-  if (!shown) face.append(ctx.el('span', 'cover-mini-title', `#${item.id}`));
+  const lines = projectedSummary(ctx,2)(item);
+  if (!lines.length) lines.push(`#${item.id}`);
+  lines.forEach((text,i)=>face.append(ctx.el('span', i ? 'cover-mini-body' : 'cover-mini-title', text)));
   return face;
 }
 

@@ -36,9 +36,6 @@
 .projection-sort:has(small),.projection-table [aria-sort] button { color:var(--accent); }
 .projection-table .record-open { padding-block:3px; }
 
-.projection-list .record {
-  grid-template-columns:minmax(8rem,22%) minmax(0,1fr); align-items:start; padding:14px 4px;
-}
 .projection dl { display:grid; grid-template-columns:fit-content(35%) minmax(0,1fr); gap:var(--xs) var(--md); margin:0; }
 .projection dt { align-self:start; line-height:1.5; }
 .projection dd { margin:0; min-width:0; }
@@ -46,18 +43,27 @@
   display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,18rem),1fr)); gap:var(--md); padding-block:16px;
 }
 .projection-grid .record { align-content:start; padding:14px; border:0; border-radius:10px; background:var(--rail); }
-.projection-list .record { border:0; padding-inline:var(--gap); gap:6px 16px; }
-.projection-list .record-open { font-size:var(--title); font-weight:500; }
+.projection-list .record {
+  grid-template-columns:fit-content(28%) minmax(0,1fr) fit-content(28%);
+  gap:2px var(--md); align-items:baseline; min-height:56px; padding:14px var(--gap); border:0;
+}
+.projection-list .record-open { grid-column:3; grid-row:1; text-align:end; font-size:var(--meta); color:var(--muted); font-weight:400; }
+.projection-list .record-open:hover { color:var(--accent); }
+.projection-list dl { display:contents; font-size:15px; line-height:1.6; }
+.projection-list dt { grid-column:1; font-size:13px; line-height:24px; }
+.projection-list dd { grid-column:2 / -1; }
+.projection-list dd:first-of-type { grid-column:2; font-weight:500; }
 .projection-list .projection-values { display:flex; flex-wrap:wrap; gap:3px 10px; align-items:baseline; }
 .projection-list .projection-line { min-width:0; }
 .projection-list .projection-total { font-size:var(--meta); }
 .projection-list .projection-text { white-space:normal; }
 .projection-list .record:has(.record-open:active) { background:var(--tint); }
 .projection-list { margin-inline:calc(-1 * var(--gap)); max-width:none; }
+@container cards (width < 650px) {
+  .projection-list .record { gap:2px var(--sm); padding-block:var(--md); }
+  .projection-list .record-open { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; max-width:100%; }
+}
 @container cards (width < 520px) {
-  .projection-list .record { grid-template-columns:minmax(0,1fr); gap:var(--xs); padding-block:12px; font-size:var(--body); }
-  .projection-list dl { gap:var(--xs) var(--sm); }
-  .projection-list dt { font-size:var(--meta); line-height:calc(var(--body) * 1.5); }
   .projection-table :is(th,td) { min-width:7rem; padding:8px; }
   .projection-table tr > th:first-child { position:sticky; left:0; z-index:1; min-width:6rem; width:6rem; max-width:6rem; background:var(--surface); box-shadow:1px 0 var(--line); }
   .projection-table .record-open { font-size:var(--body); }

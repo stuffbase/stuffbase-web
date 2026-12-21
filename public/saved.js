@@ -51,19 +51,19 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
   star.append(icon('star'));
   star.setAttribute('aria-haspopup', 'dialog');
 
-  let entries = [], current, active, dialog;
+  let entries = [], current, active, dialog, inspecting = false;
   let cleared = false, busy = false, ready = false;
 
   function update() {
     active = undefined;
     for (const entry of entries) {
       if (current && entry.key === current) {
-        entry.link.setAttribute('aria-current', 'page');
+        entry.link.setAttribute('aria-current', inspecting ? 'location' : 'page');
         active ??= entry.item;
       } else entry.link?.removeAttribute('aria-current');
       entry.edit.disabled = busy;
     }
-    star.hidden = !current;
+    star.hidden = inspecting || !current;
     star.disabled = busy || !ready;
     star.title = active ? `管理已保存的查询：${active.name}` : '保存当前查询';
     star.setAttribute('aria-label', star.title);
@@ -73,8 +73,9 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
 
   function sync(state, reading) {
     if (cleared) return;
-    const key = state && !reading ? identity(state) : undefined;
-    if (key !== current) dialog?.close();
+    const key = state ? identity(state) : undefined;
+    if (key !== current || reading !== inspecting) dialog?.close();
+    inspecting = reading;
     current = key;
     update();
   }
