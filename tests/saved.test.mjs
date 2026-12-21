@@ -18,7 +18,7 @@ const event = { preventDefault() {} };
 
 // The public module has no browser/test dependencies. Exercise its injected
 // controls without loading the explorer or requiring a live saved-query file.
-function mount(t, api) {
+function mount(t, api, modelOverride = model) {
   function el(tag, className, textContent) {
     return {
       tag, className, textContent, children: [], elements: [],
@@ -42,7 +42,7 @@ function mount(t, api) {
   t.after(() => { delete globalThis.document; });
   let state;
   const visits = [], messages = [];
-  const ui = savedQueries({ model, el, api, href: state => hashFor(state, model), getState: () => state,
+  const ui = savedQueries({ model: modelOverride, el, api, href: state => hashFor(state, modelOverride), getState: () => state,
     icon: () => el('svg'), navigate: next => visits.push(next), closeMenu() {}, tell: text => messages.push(text),
     button: (text, onclick, cls) => Object.assign(el('button', cls, text), { onclick }) });
   return { get, star, section, visits, messages, clear: ui.clear,
@@ -183,4 +183,54 @@ test('denial clears dialog and metadata; a pending response cannot restore them'
   assert.equal(ui.star.title, '');
   assert.equal(ui.star.hidden, true);
   assert.deepEqual(ui.messages, []);
+});
+
+const modern = { ...model, groupProjection: true, sizeKey: '$count', classes: [{ name: 'Note',
+  fields: model.classes[0].fields.map(f => ({ ...f, groupable: true, groupSortable: true })) }] };
+const order = [{ field: '$count', dir: 'desc' }, { field: 'title', dir: 'asc' }];
+
+test('legacy saves migrate once; mixed and stale group shapes never become links', async t => {
+  const legacy = { ...base, groups: ['title'], sort: order };
+  const queries = [legacy, { ...legacy, group: { by: ['title'] } }, { group: { by: [] } },
+    { group: { by: ['title'], select: { hidden: 'author' } } }, { group: { by: ['title'], sort: null } },
+    { group: { by: ['title'], filters: [] } }, { groupSort: [] }, { groups: {} }, { search: false }];
+  const items = queries.map((query, i) => ({ ...saved, id: String(i), query: { class: 'Note', ...query } }));
+  const ui = mount(t, async () => ({ items }), modern);
+  const state = { ...legacy, groupSort: order, sort: order.slice(1) };
+  ui.sync(state);
+  await tick();
+  assert.equal(ui.links().length, 1);
+  assert.equal(ui.links()[0].href, hashFor(state, modern));
+  assert.equal(ui.star['aria-pressed'], 'true');
+  ui.links()[0].onclick(event);
+  assert.deepEqual(ui.visits, [state]);
+});
+
+test('save uses group wire format without limit/cards; identity respects both ordered projections', async t => {
+  const posts = [];
+  const ui = mount(t, async (_, body) => {
+    if (!body) return { items: [] };
+    posts.push(body);
+    return { items: [{ ...saved, ...body }] };
+  }, modern);
+  const author = { field: 'author', select: { z: 'author', a: 'title' } };
+  const state = { ...base, groups: ['title', 'author'], groupSort: order, groupSelect: { z: author, n: '$count' },
+    select: { z: 'title' }, sort: order.slice(1), layout: 'grid', offset: pageSize };
+  ui.sync(state);
+  await tick();
+  ui.star.onclick();
+  await ui.submit();
+  assert.deepEqual(posts[0].query, { class: 'Note', filters: [], select: state.select, sort: state.sort,
+    offset: pageSize, group: { by: state.groups, sort: order, select: state.groupSelect } });
+  assert.equal(ui.star['aria-pressed'], 'true');
+  for (const diff of [{ groupSort: [] }, { sort: [] }, { select: {} }, { groupSelect: undefined },
+    { groupSelect: { n: '$count', z: author } },
+    { groupSelect: { z: { ...author, select: { a: 'title', z: 'author' } }, n: '$count' } }]) {
+    ui.sync({ ...state, ...diff });
+    assert.equal(ui.star['aria-pressed'], 'false');
+  }
+  ui.sync(base);
+  ui.star.onclick();
+  await ui.submit();
+  assert.deepEqual(posts[1].query, { class: 'Note', filters: [], sort: [], select: {}, offset: 0 });
 });

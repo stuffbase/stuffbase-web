@@ -1,5 +1,5 @@
 import { mountShell } from './shell.js';
-import { openSelect } from './select.js';
+import { contextTabs, openSelect } from './select.js';
 import { savedQueries } from './saved.js';
 import { createProjection, sampleFace } from './table.js';
 import { fieldLabels, fieldPicker } from './fields.js';
@@ -20,6 +20,9 @@ import {
   memberContexts,
   removeFilter,
   sortKeys,
+  groupSortKeys,
+  groupSelection,
+  setGroupSort,
   setSort,
   openCollection,
 } from './state.js';
@@ -662,7 +665,10 @@ export function createExplorer(options = {}) {
   // current level is requested from the model, even for self-referential links.
   const parentPath = (key) => key.split('>').slice(0, -1).join('>');
   const expandable = (f) => f.target && f.key.split('>').length <= model.limits.depth;
-  const canExpandSort = () => !state.groups.length && selected().fields.some((f) => expandable(f) && !f.many);
+  const dual = () => model.groupProjection === true && state.groups.length > 0;
+  const editingCollection = () => dual() && groupOrder;
+  const canExpandSort = () => (!state.groups.length || dual()) && selected().fields.some((f) => expandable(f) && !f.many);
+  let groupOrder = false;
   function pathOptions(prefix, accept, sorting = false) {
     const fields = fieldsAt(state, prefix, model);
     const options = [], counts = new Map();
@@ -726,19 +732,25 @@ export function createExplorer(options = {}) {
   function syncControls() {
     const axes = state?.groups ?? [];
     const fCount = state ? filterCount(state.filters) : 0;
-    $('sort').title = state?.sort.map(({field,dir}) => `${label(field)} ${dir === 'desc' ? '↓' : '↑'}`).join('，') || '排序';
     $('ungroup').hidden = !axes.length;
     $('ungroup').disabled = !axes.length;
     if ($('sort-panel').hidden) $('sort-rows').replaceChildren();
     drawActiveGroups();
     if (!state) return;
-    const selectedKeys = Object.values(state.select ?? {}).map(entry => label(entry.field ?? entry));
-    $('select').classList.toggle('used', selectedKeys.length > 0);
-    $('select').title = `显示字段：${selectedKeys.join('、') || '仅类型和 ID'}`;
+    syncShape();
     $('filter').disabled = !selected().fields.some(f => f.ops.length || expandable(f)) || fCount >= model.limits.filters;
-    $('sort').disabled = !sortKeys(state, model).length && !canExpandSort();
+    $('sort').disabled = !dual() && !sortKeys(state, model).length && !canExpandSort();
     if (!$('sort-panel').hidden) drawSort();
     if (!$('group-panel').hidden) groupPicker.draw();
+  }
+  function syncShape() {
+    const collection = dual() && !!feed?.grouped;
+    const rules = collection ? state.groupSort ?? [] : state.sort;
+    $('sort').title = rules.map(({field,dir}) => `${label(field)} ${dir === 'desc' ? '↓' : '↑'}`).join('，') || '排序';
+    const select = collection ? groupSelection(state, model) : state.select;
+    const selectedKeys = Object.values(select ?? {}).map(entry => label(entry.field ?? entry));
+    $('select').classList.toggle('used', selectedKeys.length > 0);
+    $('select').title = `显示字段：${selectedKeys.join('、') || (collection ? '仅分组序号' : '仅类型和 ID')}`;
   }
   $('ungroup').onclick = () => {
     navigate(setGroups(state, [], model), { keepPanel: true, keepMenu: true });
@@ -754,18 +766,20 @@ export function createExplorer(options = {}) {
     (target ?? $('sort-add')).focus();
   }
   function changeSort(sort, index, control) {
-    navigate(setSort(state, sort, model), { keepPanel: true });
+    const update = editingCollection() ? setGroupSort : setSort;
+    navigate(update(state, sort, model), { keepPanel: true });
     focusSort(index, control);
   }
   function drawSort(draft = false) {
-    const { sort, groups } = state;
-    const keys = sortKeys(state, model);
+    const grouped = dual() ? groupOrder : state.groups.length > 0;
+    const sort = editingCollection() ? state.groupSort ?? [] : state.sort;
+    const keys = grouped ? groupSortKeys(state,model) : sortKeys(state, model);
     const available = keys.filter((key) => !sort.some((rule) => rule.field === key));
-    $('sort-heading').textContent = groups.length ? '分组排序' : '记录排序';
+    $('sort-heading').textContent = dual() ? '排序' : grouped ? '分组排序' : '记录排序';
     $('sort-hint').textContent = `从上到下依次比较，缺失值排在最后。最多 ${model.limits.sort} 项。`;
     $('unsort').disabled = !sort.length;
     $('sort-add').disabled =
-      draft || (!available.length && !canExpandSort()) || sort.length >= model.limits.sort;
+      draft || (!available.length && (grouped || !canExpandSort())) || sort.length >= model.limits.sort;
     $('sort-add').onclick = () => {
       if (available.length) changeSort([...sort, { field: available[0], dir: 'asc' }], sort.length);
       else {
@@ -813,7 +827,7 @@ export function createExplorer(options = {}) {
           ? `当前排序：${label(rule.field)}`
           : '请选择排序字段';
       }
-      if (!groups.length) showLevel(parentPath(rule.field));
+      if (!grouped) showLevel(parentPath(rule.field));
       const dir = select('dir', '排序方向', [new Option('升序', 'asc'), new Option('降序', 'desc')]);
       dir.disabled = !rule.field;
       const controls = el('div', 'sort-controls');
@@ -910,14 +924,23 @@ export function createExplorer(options = {}) {
       drawTree();
       if (!touch.matches) $('type-search').focus();
     } else if (id === 'sort') {
+      groupOrder = dual() && (feed?.grouped ?? true);
+      $('sort-tabs').replaceChildren(...(dual() ? [contextTabs({el,button,grouped:groupOrder,switchTo(group) {
+        groupOrder = group;
+        drawSort();
+      }})] : []));
       drawSort();
       focusSort();
     } else if (id === 'select') {
       const close = () => dismiss();
       openSelect({ container:$('select-editor'), state, model, el, button, icon, label, names, close,
-        apply(select) {
+        grouped:dual() && (feed?.grouped ?? true),
+        apply(select, groupSelect) {
           close();
-          navigate({ ...state, select, offset:0 });
+          const next = { ...state, select, offset:0 };
+          if (groupSelect === undefined) delete next.groupSelect;
+          else next.groupSelect = groupSelect;
+          navigate(next);
         } });
       if (!touch.matches) $('select-editor').querySelector('input[type=search]')?.focus();
     }
@@ -1377,7 +1400,7 @@ export function createExplorer(options = {}) {
   });
 
   function fetchPage(s, offset, signal) {
-    const body = queryBody(s, { offset });
+    const body = queryBody(s, { model, offset });
     // Older hosts lack projections. They may send full data, but the default
     // identity renderer never examines those fields. Do not request cards.
     if (!model.select) delete body.select;
@@ -1458,13 +1481,14 @@ export function createExplorer(options = {}) {
     if (first) {
       $('flat')?.remove();
       current.grouped = data.grouped;
+      syncShape();
       current.total = data.total;
       const inactive = !data.grouped && state.sort.some(({field}) => !fieldFor(field)?.sortable);
       $('count').textContent = `共 ${numeral(data.total)} 条记录${state.search ? ' · ' + state.search : ''}`;
       $('dimension').textContent = inactive ? '当前显示记录，分组专用排序已暂停' : '';
       $('show-results').textContent = `查看 ${numeral(data.total)} 条结果`;
-      if (data.grouped) {
-        const flat = button(`查看这 ${numeral(data.total)} ${views.unit(state)}`,
+      if (data.grouped || dual()) {
+        const flat = button('完全展开',
           () => navigate(setGroups(state, [], model)));
         flat.id = 'flat';
         flat.title = '保留筛选，平铺当前范围';
@@ -1494,9 +1518,9 @@ export function createExplorer(options = {}) {
       const list = root.querySelector('.library-cards');
       const fragment = document.createDocumentFragment();
       if (first && !data.grouped && state.layout !== 'grid') fragment.append(recordHeader(ctx));
-      for (const row of rows) {
+      for (const [index,row] of rows.entries()) {
         if (!data.grouped) { current.ids.push(String(row.id)); options.track?.(current.metadata,row,data); }
-        fragment.append(data.grouped ? groupCard(row,ctx) : recordCard(row,data.labels || {},data.cards?.[row.id],ctx));
+        fragment.append(data.grouped ? groupCard(row,ctx,state.offset + current.loaded + index) : recordCard(row,data.labels || {},data.cards?.[row.id],ctx));
       }
       list.append(fragment);
     }

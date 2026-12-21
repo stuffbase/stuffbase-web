@@ -1,15 +1,15 @@
-import { fromHash, hashFor } from './state.js';
+import { fromHash, pageSize, queryBody } from './state.js';
 
 const $ = id => document.getElementById(id);
-const queryKeys = ['class', 'filters', 'groups', 'sort', 'offset', 'search', 'select'];
+const queryKeys = ['class', 'filters', 'groups', 'group', 'sort', 'offset', 'search', 'select'];
 const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
 
 // Filter and sort object keys can come back in a different order. Arrays and
 // select aliases (at every level) are ordered and must never be sorted.
-function identity({ class: type, filters, groups, sort, offset, search, select = {}, layout = 'list' }) {
-  return JSON.stringify({ type, filters, groups, sort, offset, search, select, layout }, (key, value) => {
+function identity({ class: type, filters, groups, groupSelect, groupSort, sort, offset, search, select = {}, layout = 'list' }) {
+  return JSON.stringify({ type, filters, groups, groupSelect, groupSort, sort, offset, search, select, layout }, (key, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
-    if (key === 'select') return Object.entries(value);
+    if (key === 'select' || key === 'groupSelect') return Object.entries(value);
     return Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]]));
   });
 }
@@ -20,12 +20,15 @@ function replay({ query, layout }, model) {
   if (!query || typeof query !== 'object' || Array.isArray(query) ||
       !['list', 'grid', 'table'].includes(layout) ||
       Object.keys(query).some(key => !queryKeys.includes(key) || query[key] === null)) return;
-  const state = { filters: [], groups: [], sort: [], offset: 0, ...query };
-  if (layout !== 'list') state.layout = layout;
   try {
-    if (bytes(query) > 65536) return;
-    const next = fromHash(hashFor(state, model), model);
-    if (identity(next) === identity(state)) return next;
+    const { class: type, search, offset = 0, ...clauses } = query;
+    if (bytes(query) > 65536 || typeof type !== 'string' || !Number.isSafeInteger(offset) ||
+        offset < 0 || offset % pageSize || (search !== undefined && typeof search !== 'string')) return;
+    const params = new URLSearchParams({ type, page: String(offset / pageSize + 1) });
+    if (layout !== 'list') params.set('layout', layout);
+    if (search !== undefined) params.set('search', search);
+    for (const [key, value] of Object.entries(clauses)) params.set(key, JSON.stringify(value));
+    return fromHash('#?' + params, model);
   } catch { /* Keep the entry manageable even after a schema change. */ }
 }
 
@@ -156,9 +159,10 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
       if (entries.length >= 100) return tell('最多保存 100 条查询，请先移除部分查询。');
       const state = getState();
       if (!state || identity(state) !== current) return;
-      const { layout = 'list', ...query } = state;
-      saved = { query: { ...query, select:query.select ?? {} }, layout };
-      if (!replay(saved, model)) return tell('查询已失效或超出限制，无法保存。');
+      const { limit, ...query } = queryBody(state, { model });
+      saved = { query, layout: state.layout ?? 'list' };
+      const next = replay(saved, model);
+      if (!next || identity(next) !== current) return tell('查询已失效或超出限制，无法保存。');
     }
     let removing = false;
     const box = dialog = el('dialog');

@@ -31,6 +31,17 @@
   overflow:hidden; white-space:pre-wrap; min-width:0;
 }
 .bucket-list .continuous .axis-text { display:block; text-wrap:balance; }
+.bucket-list.no-count :is(.bucket-head,.bucket) { grid-template-columns:minmax(0,1fr) 17px; }
+.bucket-list.many-columns > * { --layout:var(--stack); --labels:grid; --columns:none; }
+.bucket-list .part,.bucket-list .bucket-name,.bucket-list .bucket-columns { min-width:0; }
+.bucket-list .axis-id { max-width:100%; overflow-wrap:anywhere; }
+.bucket .group-cover {
+  display:grid; place-items:center; width:100%; aspect-ratio:4/3;
+  color:var(--muted); background:var(--subtle);
+}
+.bucket .group-cover svg { width:32px; height:32px; }
+.bucket .group-position::after { content:counter(list-item); }
+.bucket .group-cover + .bucket-name { min-width:0; max-width:100%; overflow-wrap:anywhere; }
 
 /* When columns would be too narrow, keep each label beside its own value. */
 @container (width < 840px) {

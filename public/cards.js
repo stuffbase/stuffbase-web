@@ -1,4 +1,4 @@
-import { cell } from './buckets.js';
+import { bucketRow, cell, checkGroup, projection } from './buckets.js';
 import { numberText } from './format.js';
 import { compositeCover, defaultViews } from './render.js';
 
@@ -17,12 +17,16 @@ export function recordCard(item, labels, card, ctx) {
     : view.list(item, labels, card, ctx, view);
 }
 
-// Group composite covers directly reuse each real sample's own class CardFace.
-export function groupCard(group, ctx) {
+export function groupCard(group, ctx, index) {
   const { el, state, names, model, views = defaultViews } = ctx;
-  if (!Array.isArray(group?.parts) || group.parts.length !== state.groups.length ||
-      state.groups.some((key, i) => group.parts[i]?.field !== key))
-    throw Error('资料库返回的分组信息不完整，请重试。');
+  checkGroup(group, state.groups);
+  if (model?.groupProjection === true && group.data) {
+    const cover = el('span', 'schema-face group-cover');
+    cover.setAttribute('aria-hidden', 'true');
+    cover.append(ctx.icon('group'));
+    return bucketRow(group, projection(ctx), ctx, index, cover);
+  }
+  // Older hosts supply real samples instead of projected group fields.
   const row = el('li');
   const pick = ctx.button('', () => ctx.open(group), 'bucket');
   const parts = group.parts.map((part) => cell(part, ctx));

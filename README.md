@@ -19,6 +19,8 @@ Open the printed URL. The [example](https://github.com/stuffbase/stuffbase/tree/
 
 ## One query, several views
 
+With `groupProjection` enabled, **字段** and **排序** have two contexts: **集合** selects and orders group keys and counts; **记录** selects and orders the original records. Open a group to refine the filters, or use **完全展开** to remove all grouping within the current filters. Both configurations share the layout and are saved in the URL. See [collection queries](https://github.com/stuffbase/stuffbase/blob/main/docs/collections.md).
+
 The explorer requests `select: {}` by default on projection-capable hosts. Lists, grids, tables and group samples show type and ID without inferring fields from concrete subtypes. Choose fields explicitly; changing layout never adds them. Opening a record fetches its full detail separately. Older hosts may send full records, but the default identity view ignores their fields. Selection is not access control.
 
 On phones the list opens first. The left button opens a full-screen query pane with search, saved queries, filters and groups. The right **⋯** button holds display options. Tap anywhere on a row or card to open the full record; projected links still open their own targets. Use the table for cell-level filtering. On wider screens the same query pane becomes a collapsible sidebar.

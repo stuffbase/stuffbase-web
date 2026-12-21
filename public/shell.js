@@ -132,6 +132,7 @@ export function mountShell(brand, icon) {
               <strong id="sort-heading"></strong>
               <button id="unsort" class="link">清空排序</button>
             </div>
+            <div id="sort-tabs"></div>
             <div id="sort-rows"></div>
             <div class="sort-foot">
               <button id="sort-add">添加排序</button>

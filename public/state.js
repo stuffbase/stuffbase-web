@@ -61,14 +61,22 @@ export function validId(value) {
   return /^[1-9]\d{0,18}$/.test(value) && BigInt(value) <= 9223372036854775807n;
 }
 
+function grouping({ groups: by, groupSelect: select, groupSort: sort = [] }) {
+  return { by, ...(select === undefined ? {} : { select }), sort };
+}
+
 // Choice searches are independent of the root search and pagination.
-export function queryBody(state, { choices, limit = pageSize, offset } = {}) {
+export function queryBody(state, { choices, limit = pageSize, offset, model } = {}) {
   const { filters, groups, sort, search, select } = state;
   const body = { class: state.class, filters, limit, offset: offset ?? (choices ? 0 : state.offset) };
   if (search) body.search = search;
   if (choices) return { ...body, choices };
   // Omission means full records in the Rust API, but identity only in Web.
-  return { ...body, groups, sort, select: select ?? {} };
+  const result = { ...body, sort, select: select ?? {} };
+  if (model ? model.groupProjection === true : state.groupSort !== undefined || state.groupSelect !== undefined) {
+    if (groups.length) result.group = grouping(state);
+  } else result.groups = groups;
+  return result;
 }
 
 const utf8 = new TextEncoder();
@@ -135,12 +143,24 @@ function validGroups(state, model) {
   );
 }
 
+export function groupFields(state, model) {
+  const fields = state.groups.map(key => ({
+    ...resolveField(state, key, model), many: false, scopes: [], nullable: true, collection: null,
+  }));
+  return [...fields, { key: model.sizeKey, kind: 'UInt', target: null, many: false,
+    nullable: false, collection: null, scopes: [], ops: [], groupSortable: true }];
+}
+
+export function groupSelection(state, model) {
+  return state.groupSelect ?? Object.fromEntries(groupFields(state, model).map(({ key }) => [key, key]));
+}
+
+export function groupSortKeys(state, model) {
+  return [model.sizeKey, ...state.groups.filter(key => resolveField(state, key, model)?.groupSortable)];
+}
+
 export function sortKeys(state, model) {
-  if (state.groups.length)
-    return [
-      model.sizeKey,
-      ...state.groups.filter((key) => resolveField(state, key, model)?.groupSortable),
-    ];
+  if (model.groupProjection !== true && state.groups.length) return groupSortKeys(state, model);
   const keys = fieldsAt(state, '', model)
     .filter((f) => f.sortable)
     .map((f) => f.key);
@@ -152,10 +172,10 @@ export function sortKeys(state, model) {
   return keys;
 }
 
-function validSort(state, model) {
-  const { sort } = state;
+function validSort(state, model, grouped = false) {
+  const sort = grouped ? state.groupSort : state.sort;
   if (!Array.isArray(sort) || sort.length > model.limits.sort) return false;
-  const keys = new Set(sortKeys(state, model));
+  const keys = new Set(grouped ? groupSortKeys(state, model) : sortKeys(state, model));
   return sort.every(
     (entry) =>
       entry &&
@@ -171,12 +191,33 @@ export function setSort(state, sort, model) {
   return next;
 }
 
+export function setGroupSort(state, sort, model) {
+  const next = { ...state, groupSort: sort, offset: 0 };
+  if (model.groupProjection !== true || !state.groups.length || !validSort(next, model, true))
+    throw Error('分组排序条件无效。');
+  return next;
+}
+
 // Only explicit transitions prune the current order. History must replay exactly.
 export function setGroups(state, groups, model) {
   const next = { ...state, groups, offset: 0 };
   if (!validGroups(next, model)) throw Error('分组条件无效。');
   const allowed = sortKeys(next, model);
-  return { ...next, sort: state.sort.filter((s) => allowed.includes(s.field)) };
+  next.sort = state.sort.filter((s) => allowed.includes(s.field));
+  if (model.groupProjection !== true) return next;
+  if (!groups.length) {
+    delete next.groupSelect;
+    delete next.groupSort;
+    return next;
+  }
+  const keys = groupSortKeys(next, model);
+  next.groupSort = (state.groupSort ?? []).filter(s => keys.includes(s.field));
+  if (state.groupSelect !== undefined) {
+    const pruned = selection(next, model, true, true);
+    // Dropping the last explicit field must not reveal a different axis.
+    next.groupSelect = pruned ?? {};
+  }
+  return next;
 }
 
 export function lineage(name, model) {
@@ -220,10 +261,11 @@ export function validAlias(key, model) {
 const relationKeys = ['field', 'class', 'filters', 'sort', 'offset', 'limit', 'select'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 
-// Resolve values, never captions or aliases. Only an explicit change of class
-// can discard an incompatible branch; a replay must preserve every predicate.
-function selection(state, model, prune = false) {
+// Resolve values, never captions or aliases. Only explicit changes of class or
+// grouping axes can discard branches; a replay must preserve every predicate.
+function selection(state, model, prune = false, grouped = false) {
   const limits = model.select;
+  const axes = grouped && new Map(groupFields(state, model).map(field => [field.key, field]));
   let nodes = 0;
   function visit(owner, select, depth) {
     if (!limits || !object(select) || depth > limits.depth) return;
@@ -232,18 +274,20 @@ function selection(state, model, prune = false) {
       if (++nodes > limits.nodes || !validAlias(alias, model)) return;
       const scalar = typeof entry === 'string';
       const key = scalar ? entry : entry?.field;
-      const field = resolveField(owner, key, model);
+      const root = grouped && depth === 0;
+      const field = root ? axes.get(key) : resolveField(owner, key, model);
       if (!field) {
         if (prune) continue;
         return;
       }
       if (scalar) {
-        if (!selectableScalar(field) || depth + key.split('>').length - 1 > limits.depth) return;
+        if (!root && (!selectableScalar(field) || depth + key.split('>').length - 1 > limits.depth)) return;
         result[alias] = key;
         continue;
       }
-      if (!object(entry) || !expandableLink(field) ||
-          Object.keys(entry).some(k => !relationKeys.includes(k))) return;
+      const allowed = root ? ['field', 'class', 'select'] : relationKeys;
+      if (!object(entry) || (root ? field.kind !== 'Link' : !expandableLink(field)) ||
+          Object.keys(entry).some(k => !allowed.includes(k))) return;
       const { class: type = field.target, filters = [], sort = [], limit, offset } = entry;
       const child = { class: type, filters, sort, groups: [] };
       if (typeof type !== 'string' || !descendant(type, field.target, model) ||
@@ -257,11 +301,16 @@ function selection(state, model, prune = false) {
     }
     return result;
   }
-  return visit(state, state.select, 0);
+  return visit(state, grouped ? state.groupSelect : state.select, 0);
 }
 
 export function validSelect(state, model) {
   return !!selection(state, model);
+}
+
+export function validGroupSelect(state, model) {
+  return model.groupProjection === true && validGroups(state, model) && !!state.groups.length &&
+    (state.groupSelect === undefined || !!selection(state, model, false, true));
 }
 
 const presence = (op) => op === 'missing' || op === 'present';
@@ -463,7 +512,10 @@ export function hashFor(state, model) {
   const params = new URLSearchParams({ type: state.class });
   for (const key of browseKeys) if (state[key]) params.set(key, state[key]);
   if (state.filters.length) params.set('filters', JSON.stringify(state.filters));
-  if (state.groups.length) params.set('groups', JSON.stringify(state.groups));
+  if (state.groups.length) {
+    if (model?.groupProjection === true) params.set('group', JSON.stringify(grouping(state)));
+    else params.set('groups', JSON.stringify(state.groups));
+  }
   if (state.sort.length) params.set('sort', JSON.stringify(state.sort));
   if (state.select !== undefined) params.set('select', JSON.stringify(state.select));
   if (state.offset) params.set('page', String(state.offset / pageSize + 1));
@@ -479,7 +531,7 @@ export function fromHash(hash, model) {
   const params = new URLSearchParams(hash.slice(2));
   for (const key of params.keys()) {
     if (
-      !['type', 'filters', 'groups', 'sort', 'page', 'select', ...browseKeys].includes(key) ||
+      !['type', 'filters', 'groups', 'group', 'sort', 'page', 'select', ...browseKeys].includes(key) ||
       params.getAll(key).length !== 1
     )
       fail();
@@ -494,10 +546,28 @@ export function fromHash(hash, model) {
     !Number.isInteger(page)
   )
     fail();
-  const filters = parseSelection(params.get('filters') ?? '[]',fail);
-  const groups = parseSelection(params.get('groups') ?? '[]',fail);
-  const sort = parseSelection(params.get('sort') ?? '[]',fail);
-  const state = { class: target.name, filters, groups, sort, offset: (page - 1) * pageSize };
+  const filters = parseSelection(params.get('filters') ?? '[]', fail);
+  const sort = parseSelection(params.get('sort') ?? '[]', fail);
+  const state = { class: target.name, filters, groups: [], sort, offset: (page - 1) * pageSize };
+  if (params.has('group')) {
+    const group = parseSelection(params.get('group'), fail);
+    if (model.groupProjection !== true || params.has('groups') || !object(group) ||
+        Object.keys(group).some(key => !['by', 'select', 'sort'].includes(key))) fail();
+    state.groups = group.by;
+    state.groupSort = 'sort' in group ? group.sort : [];
+    if ('select' in group) state.groupSelect = group.select;
+    if (!validGroupSelect(state, model) || !validSort(state, model, true)) fail();
+  } else if (params.has('groups')) {
+    state.groups = parseSelection(params.get('groups'), fail);
+    if (!validGroups(state, model)) fail();
+    // Old grouped links had a single ordering. Preserve its grouped meaning,
+    // and only keep entries that were also valid after expanding to records.
+    if (model.groupProjection === true && state.groups.length) {
+      state.groupSort = sort;
+      if (!validSort(state, model, true)) fail();
+      state.sort = sort.filter(({ field }) => resolveField(state, field, model)?.sortable);
+    }
+  }
   if (params.has('select')) {
     state.select = parseSelection(params.get('select'), fail);
     if (!validSelect(state, model)) fail();
@@ -512,7 +582,6 @@ export function fromHash(hash, model) {
     (state.layout && state.layout !== 'grid' && !(state.layout === 'table' && model.select)) ||
     (state.search &&
       (!/\P{White_Space}/u.test(state.search) || [...state.search].length > model.browse.maxSearch)) ||
-    !validGroups(state, model) ||
     !validSort(state, model) ||
     !validFilters(state, filters, model)
   )

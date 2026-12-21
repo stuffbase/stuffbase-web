@@ -1,12 +1,44 @@
 import {
-  choose, descendant, expandableLink, fieldsAt, resolveField, selectableScalar, validAlias, validSelect,
+  choose, descendant, expandableLink, fieldsAt, groupFields, resolveField,
+  selectableScalar, validAlias, validGroupSelect, validSelect,
 } from './state.js';
 
+export function contextTabs({ el, button, grouped, switchTo }) {
+  const tabs = el('div', 'context-tabs');
+  tabs.setAttribute('role', 'group');
+  tabs.setAttribute('aria-label', '编辑对象');
+  for (const group of [true, false]) {
+    const tab = button(group ? '集合' : '记录', () => {
+      if (grouped === group) return;
+      grouped = group;
+      for (const item of tabs.children) item.setAttribute('aria-pressed', String(item === tab));
+      switchTo(group);
+    });
+    tab.setAttribute('data-context', group ? 'group' : 'record');
+    tab.setAttribute('aria-pressed', String(grouped === group));
+    tabs.append(tab);
+  }
+  return tabs;
+}
+
 // The draft belongs to this opening of the flyout. Only Apply changes the query.
-export function openSelect({ container, state, model, el, button, icon, label, names, apply }) {
-  const draft = structuredClone(state.select ?? {});
+export function openSelect({ container, state, model, el, button, icon, label, names, apply, grouped = false }) {
   const typeName = name => names[name] || name;
-  const levels = [{ class: state.class, select: draft, title: typeName(state.class) }];
+  const dual = model.groupProjection === true && state.groups.length > 0;
+  const axes = dual && groupFields(state, model);
+  // A long path is a valid axis, even if it exceeds the alias byte limit.
+  const aliasFor = f => validAlias(f.key,model) ? f.key : `axis${axes.indexOf(f)+1}`;
+  const editableDefaults = dual && Object.fromEntries(axes.map(f=>[aliasFor(f),f.key]));
+  const records = [{ class: state.class, select: structuredClone(state.select ?? {}),
+    implicit: state.select === undefined, title: typeName(state.class) }];
+  const groups = dual && [{ select: structuredClone(state.groupSelect ?? editableDefaults),
+    implicit: state.groupSelect === undefined, title: '集合字段' }];
+  let levels = dual && grouped ? groups : records;
+  // An omitted selection follows future axis changes; an explicit one need not.
+  function groupDraft() {
+    const { select, implicit } = groups[0];
+    return implicit && JSON.stringify(select) === JSON.stringify(editableDefaults) ? undefined : select;
+  }
   const path = el('div', 'select-path');
   const options = el('div', 'select-options');
   const search = el('input', 'select-search');
@@ -17,18 +49,36 @@ export function openSelect({ container, state, model, el, button, icon, label, n
   const status = el('small');
   status.setAttribute('role', 'status');
   const actions = el('div', 'select-actions');
-  const commit = button('应用', () => apply(draft), 'primary select-apply');
-  actions.append(button('仅类型和 ID', () => apply(undefined), 'link'), commit);
-  container.replaceChildren(path, options, search, fields, status, actions);
+  const commit = button('应用', () => {
+    const select = records[0].select;
+    if (!dual) return apply(select);
+    apply(records[0].implicit && !Object.keys(select).length ? undefined : select, groupDraft());
+  }, 'primary select-apply');
+  const reset = button('仅类型和 ID', () => {
+    if (!dual) return apply(undefined);
+    levels.length = 1;
+    levels[0].implicit = true;
+    levels[0].select = levels === groups ? structuredClone(editableDefaults) : {};
+    draw();
+  }, 'link');
+  actions.append(reset, commit);
+  const tabs = dual ? [contextTabs({ el, button, grouped, switchTo(group) {
+    levels = group ? groups : records;
+    draw();
+  } })] : [];
+  container.replaceChildren(...tabs, path, options, search, fields, status, actions);
 
   function update() {
-    const valid = validSelect({ ...state, select: draft }, model);
-    commit.disabled = !valid;
+    const validRecords = validSelect({ ...state, select: records[0].select }, model);
+    const validGroups = !dual || validGroupSelect({ ...state, groupSelect: groupDraft() }, model);
+    commit.disabled = !validRecords || !validGroups;
     const types = options.querySelector('.select-class');
-    if (types) types.disabled = !valid;
-    const count = Object.keys(draft).length;
-    status.textContent = !valid ? `请检查预览条数与字段数量（最多 ${model.select.nodes} 项）`
-      : count ? `已选 ${count} 个根字段 · 按勾选顺序显示` : '未选字段时仅显示类型和 ID';
+    if (types) types.disabled = levels === groups ? !validGroups : !validRecords;
+    const count = Object.keys(levels[0].select).length;
+    const subject = !dual ? '' : !validRecords ? '记录的' : '集合的';
+    status.textContent = commit.disabled ? `请检查${subject}预览条数与字段数量（最多 ${model.select.nodes} 项）`
+      : count ? `已选 ${count} 个根字段 · 按勾选顺序显示`
+      : levels === groups ? '未选集合字段' : '未选字段时仅显示类型和 ID';
   }
 
   function relationOptions(level) {
@@ -37,7 +87,11 @@ export function openSelect({ container, state, model, el, button, icon, label, n
     if (classes.length > 1) {
       const types = el('select', 'select-class');
       types.setAttribute('aria-label', '限定关联类型');
-      for (const c of classes) types.append(new Option(typeName(c.name), c.name));
+      for (const c of classes) {
+        const option = el('option', '', typeName(c.name));
+        option.value = c.name;
+        types.append(option);
+      }
       types.value = level.class;
       types.onchange = () => {
         const next = choose({ ...entry, class: level.class, groups: [], filters: entry.filters ?? [],
@@ -80,15 +134,16 @@ export function openSelect({ container, state, model, el, button, icon, label, n
 
   function drawFields() {
     const level = levels.at(-1);
+    const groupRoot = levels === groups && levels.length === 1;
     const { select, prefix = '' } = level;
     const remaining = model.select.depth - levels.filter(level => level.entry).length;
     const terms = search.value.toLowerCase().match(/\S+/g);
     fields.replaceChildren();
     function row(alias, field) {
       const key = field.key;
-      const scalar = selectableScalar(field);
-      const edge = remaining > 0 && expandableLink(field);
-      const follow = scalar && field.target && key.split('>').length <= remaining;
+      const scalar = groupRoot || selectableScalar(field);
+      const edge = remaining > 0 && (groupRoot ? field.kind === 'Link' : expandableLink(field));
+      const follow = !groupRoot && scalar && field.target && key.split('>').length <= remaining;
       if (!scalar && !edge) return;
       const title = label(key) + (field.target && !field.reverse ? ` → ${typeName(field.target)}` : '');
       if (terms && !terms.every(t => `${alias} ${key} ${title}`.toLowerCase().includes(t))) return;
@@ -140,20 +195,23 @@ export function openSelect({ container, state, model, el, button, icon, label, n
       describe();
       fields.append(line);
     }
-    // Also display user-supplied aliases and flat paths from a shared query.
+    // A group axis is already resolved, even when its key contains path separators.
     if (!prefix) for (const [alias, value] of Object.entries(select)) {
       const key = typeof value === 'string' ? value : value.field;
-      if (key !== alias || key.includes('>')) row(alias, resolveField(level, key, model));
+      if (groupRoot) row(alias, axes.find(field => field.key === key));
+      else if (key !== alias || key.includes('>')) row(alias, resolveField(level, key, model));
     }
-    for (const field of fieldsAt(level, prefix, model)) {
-      const existing = select[field.key];
-      if (existing && (existing.field ?? existing) !== field.key) continue;
-      if (validAlias(field.key, model) && (!prefix || resolveField(level, field.key, model))) row(field.key, field);
+    for (const field of groupRoot ? axes : fieldsAt(level, prefix, model)) {
+      const alias = groupRoot ? aliasFor(field) : field.key;
+      const existing = select[alias];
+      if (existing && (groupRoot || (existing.field ?? existing) !== field.key)) continue;
+      if (validAlias(alias, model) && (!prefix || resolveField(level, field.key, model))) row(alias, field);
     }
     if (!fields.childElementCount) fields.append(el('p', 'field-empty', '没有可选字段'));
   }
 
   function draw() {
+    reset.textContent = levels === groups ? '恢复默认集合字段' : '仅类型和 ID';
     path.replaceChildren();
     levels.forEach(({ title }, index) => {
       if (index) path.append(icon('arrow'));
