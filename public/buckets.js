@@ -126,6 +126,13 @@ export function bucketRow(group, plan, ctx, index, cover) {
   const { el, button, numeral = numberText, icon } = ctx;
   const row = el('li');
   const pick = button('', () => ctx.open(group), 'bucket');
+  const content = plan && ctx.presentation?.render(group,ctx,true);
+  if (content) {
+    pick.classList.add('view-group');
+    pick.append(content,icon('arrow'));
+    row.append(pick);
+    return row;
+  }
   const caption = el('span', 'bucket-name');
   const parts = plan ? plan.columns.map(column => projectedCell(group, column, ctx))
     : group.parts.map(part => cell(part, ctx));

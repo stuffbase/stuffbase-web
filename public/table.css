@@ -59,11 +59,30 @@
 .projection-list .projection-text { white-space:normal; }
 .projection-list .record:has(.record-open:active) { background:var(--tint); }
 .projection-list { margin-inline:calc(-1 * var(--gap)); max-width:none; }
+.projection .record.view-record { grid-template-columns:minmax(0,1fr); align-items:start; gap:var(--xs); }
+.projection .view-record .record-open { grid-column:1; grid-row:auto; color:var(--muted); font-size:var(--meta); font-weight:400; text-align:left; }
+.projection-list .view-record .record-open { grid-column:2; grid-row:1; }
+.projection-list .record.view-record { grid-template-columns:minmax(0,1fr) fit-content(26%); }
+.view-record :is(a:not(.record-open),button,summary) { position:relative; z-index:2; }
+.view-row,.view-related { display:flex; gap:6px 10px; align-items:baseline; flex-wrap:wrap; min-width:0; }
+.view-stack { display:grid; grid-template-columns:minmax(0,1fr); gap:6px; }
+.view-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,12rem),1fr)); gap:8px; }
+.view-grid > .view-related { padding:10px; border:1px solid var(--line); border-radius:8px; }
+.view-row > *,.view-related > * { min-width:0; max-width:100%; }
+.view-related > :first-child { flex:1; }
+.view-related > .entity-link,.view-label { color:var(--muted); font-size:var(--meta); }
+.view-text,.view-code {white-space:pre-wrap; overflow-wrap:anywhere; }
+.view-badge { padding:2px 7px; color:var(--accent); background:var(--tint); border-radius:6px; }
+.bucket-list:has(.view-group) .bucket-head { display:none; }
+.bucket-list .bucket.view-group { grid-template-columns:minmax(0,1fr) 17px; }
+.library-cards.covers .bucket.view-group { padding:var(--md); background:var(--rail); }
 @container cards (width < 650px) {
   .projection-list .record { gap:2px var(--sm); padding-block:var(--md); }
   .projection-list .record-open { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; max-width:100%; }
 }
 @container cards (width < 520px) {
+  .projection-list .record.view-record { grid-template-columns:minmax(0,1fr); }
+  .projection-list .view-record .record-open { grid-column:1; grid-row:2; }
   .projection-table :is(th,td) { min-width:7rem; padding:8px; }
   .projection-table tr > th:first-child { position:sticky; left:0; z-index:1; min-width:6rem; width:6rem; max-width:6rem; background:var(--surface); box-shadow:1px 0 var(--line); }
   .projection-table .record-open { font-size:var(--body); }

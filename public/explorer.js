@@ -28,6 +28,7 @@ import {
 } from './state.js';
 import { linkedRoute, parseRoute as parse, routeHash as encode, tokenTarget, withToken } from './browse.js';
 import { createViews } from './render.js';
+import { createPresentation } from './presentation.js';
 import { description as describeFilter } from './format.js';
 import { navigation } from './navigation.js';
 import { groupList } from './buckets.js';
@@ -40,6 +41,8 @@ async function readObject(ctx) {
   if (!item || String(item.id) !== route.id || !model.classes.some(c => c.name === item.type && !c.abstract))
     throw Error('没有找到这条记录。');
   const article = views.resolve(item.type, model).detail(item, {}, ctx);
+  const preview = ctx.presentation.detail(item,ctx);
+  if (preview) article.prepend(preview);
   article.dataset.id = route.id;
   detail.replaceChildren(article);
   await article.relationsReady;
@@ -56,7 +59,7 @@ export function createExplorer(options = {}) {
   mountShell(brand, options.brandIcon);
   const names = Object.assign(Object.create(null), options.names);
   const words = Object.assign(Object.create(null), options.words);
-  let views;
+  let views, presentation;
   const description = (field, filter) => describeFilter(field, filter, views);
   const $ = (id) => document.getElementById(id);
   const operators = {
@@ -257,8 +260,9 @@ export function createExplorer(options = {}) {
         enter:(prefix, child) => groupPicker.level(prefix, child), pick:toggleGroup });
       initial(model);
       views = (options.views ?? createViews()).bindModel(model);
+      presentation = createPresentation(model,options.renderers);
       page = options.page?.({ model, el, icon, button, api, navigate, deny, remember, enterPage });
-      workspace = (options.navigation ?? navigation)({ model, el, icon, names, navigate, closeMenu, home, initial,
+      workspace = (options.navigation ?? navigation)({ model, el, icon, names, navigate, closeMenu, home, initial, presentation,
         href: (s) => routeHash(s,null,model), getState: () => state });
       $('table').hidden = $('select').hidden = !model.select;
       savedQueriesUI = savedQueries({ model, el, button, icon, api, navigate, closeMenu,
@@ -939,11 +943,13 @@ export function createExplorer(options = {}) {
       focusSort();
     } else if (id === 'select') {
       const close = () => dismiss();
-      openSelect({ container:$('select-editor'), state, model, el, button, icon, label, names, close,
+      openSelect({ container:$('select-editor'), state, model, el, button, icon, label, names, close, presentation,
         grouped:dual() && (feed?.grouped ?? true),
-        apply(select, groupSelect) {
+        apply(select, groupSelect, binding) {
           close();
           const next = { ...state, select, offset:0 };
+          if (binding) next.presentation = binding;
+          else delete next.presentation;
           if (groupSelect === undefined) delete next.groupSelect;
           else next.groupSelect = groupSelect;
           navigate(next);
@@ -1468,7 +1474,13 @@ export function createExplorer(options = {}) {
   }
 
   function cardContext(extras) {
-    return { state, model, fieldFor, label, names, numeral, el, icon, button, anchor, views, ...extras,
+    // Keep the lifetime of a resource tied to its originating query/detail.
+    // A stale control cannot start a preview after navigation or denial.
+    const signal = request?.signal;
+    const preview = options.preview && ((entries,index = 0) => {
+      if (!denied && signal && !signal.aborted) options.preview(entries,index,{ signal, el, button, deny });
+    });
+    return { state, model, fieldFor, label, names, numeral, el, icon, button, anchor, views, presentation, preview, ...extras,
       sampleFace: Object.keys(state.select ?? {}).length ? sampleFace : undefined,
       sortBy(key) {
         const current = state.sort.find(rule=>rule.field===key);
@@ -1564,7 +1576,7 @@ export function createExplorer(options = {}) {
         root.replaceChildren(empty);
         return;
       }
-      if (!data.grouped && (state.layout === 'table' || Object.keys(state.select ?? {}).length)) {
+      if (!data.grouped && (state.layout === 'table' || state.presentation?.record || Object.keys(state.select ?? {}).length)) {
         current.projection = createProjection(ctx);
         root.append(current.projection.element);
       } else if (!isTable) root.append(el('ul',`library-cards is-${state.layout || 'list'}${data.grouped ? ' covers' : listClass ? ` ${listClass}` : ''}`));

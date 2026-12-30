@@ -159,6 +159,13 @@ export function createProjection(ctx) {
       row.dataset.id = id;
       row.dataset.type = item.type;
       const title = anchor({ id }, 'record-open', `${names[item.type] || item.type} #${id}`);
+      const content = !table && ctx.presentation?.render(item,ctx);
+      if (content) {
+        row.classList.add('view-record');
+        row.append(title,content);
+        body.append(row);
+        continue;
+      }
       if (table) {
         const th = el('th');
         th.scope = 'row';

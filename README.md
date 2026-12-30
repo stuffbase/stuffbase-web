@@ -19,6 +19,8 @@ Open the printed URL. The [example](https://github.com/stuffbase/stuffbase/tree/
 
 ## One query, several views
 
+**Compose views, not separate browsers.** Query operations determine membership and ordering; layouts arrange results and renderers display them. The editable `select` tree is their shared contract. Recursive presentation is not permission to recursively fetch data. See the [view design principles](docs/views.md#设计原则).
+
 With `groupProjection` enabled, **字段** and **排序** have two contexts: **集合** selects and orders group keys and counts; **记录** selects and orders the original records. Open a group to refine the filters, or use **完全展开** to remove all grouping within the current filters. Both configurations share the layout and are saved in the URL. See [collection queries](https://github.com/stuffbase/stuffbase/blob/main/docs/collections.md).
 
 The explorer requests `select: {}` by default on projection-capable hosts. Lists, grids, tables and group samples show type and ID without inferring fields from concrete subtypes. Choose fields explicitly; changing layout never adds them. Opening a record fetches its full detail separately. Older hosts may send full records, but the default identity view ignores their fields. Selection is not access control.
@@ -40,6 +42,8 @@ Open **Technician #5**, then **反向引用 → Asset · owner**. Pick **Tool** 
 The explorer uses the existing read routes and the [structured selection protocol](https://github.com/stuffbase/stuffbase/blob/main/docs/relations.md). Deploy the complete `public/` directory, including the `fields`, `relations`, `table`, `saved` and `select` modules and stylesheets referenced by the HTML. A server with an older explicit asset allowlist must be updated before installing this frontend.
 
 ## Use it with another application
+
+Use **字段** to compose record and group renderers, nested grids and scalar formats. Choosing a renderer adds its requirements to the editable projection draft, not the wire query until Apply. A view replays the saved selection without recompiling; the table remains the raw-column view. Serve `presentation.js` with the other modules. See [smart views and the renderer API (Chinese)](docs/views.md). The optional `savedPresentation` capability enables persistence alongside a saved query; older hosts still support URL replay.
 
 Host `public/` at your application root. The default [entry point](public/start.js) needs no field names. The browser calls `GET /api/model`, `POST /api/query`, and `POST /api/get` on the same origin. Your server handles authentication and authorization. Query settings and selected IDs can appear in browser history.
 

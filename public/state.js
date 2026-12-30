@@ -204,18 +204,22 @@ export function setGroups(state, groups, model) {
   if (!validGroups(next, model)) throw Error('分组条件无效。');
   const allowed = sortKeys(next, model);
   next.sort = state.sort.filter((s) => allowed.includes(s.field));
-  if (model.groupProjection !== true) return next;
-  if (!groups.length) {
-    delete next.groupSelect;
-    delete next.groupSort;
-    return next;
+  if (model.groupProjection === true) {
+    if (!groups.length) {
+      delete next.groupSelect;
+      delete next.groupSort;
+    } else {
+      const keys = groupSortKeys(next, model);
+      next.groupSort = (state.groupSort ?? []).filter(s => keys.includes(s.field));
+      // Dropping the last explicit field must not reveal a different axis.
+      if (state.groupSelect !== undefined) next.groupSelect = selection(next, model, true, true) ?? {};
+    }
   }
-  const keys = groupSortKeys(next, model);
-  next.groupSort = (state.groupSort ?? []).filter(s => keys.includes(s.field));
-  if (state.groupSelect !== undefined) {
-    const pruned = selection(next, model, true, true);
-    // Dropping the last explicit field must not reveal a different axis.
-    next.groupSelect = pruned ?? {};
+  if (state.presentation?.group) {
+    const group = groups.length ? pruneView(state.presentation.group, groupSelection(next, model)) : undefined;
+    if (group) next.presentation = { ...state.presentation, group };
+    else if (state.presentation.record) next.presentation = { record: state.presentation.record };
+    else delete next.presentation;
   }
   return next;
 }
@@ -235,6 +239,7 @@ export function descendant(type, parent, model) {
 
 export function choose(state, target, model) {
   const next = { ...state, class: target.name };
+  if (state.class !== target.name) delete next.presentation;
   if (state.select !== undefined) next.select = selection(next, model, true);
   next.filters = state.filters.filter((f) => validFilters(next, [f], model));
   const groups = state.groups.filter((key) => resolveField(next, key, model)?.groupable);
@@ -260,6 +265,50 @@ export function validAlias(key, model) {
 
 const relationKeys = ['field', 'class', 'filters', 'sort', 'offset', 'limit', 'select'];
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+
+// Validate the wire format, not the local renderer registry or the projection.
+// A missing plugin or an unselected alias must never change a query on replay.
+export function validPresentation(presentation, model) {
+  let nodes = 0;
+  const nonempty = value => object(value) && Object.keys(value).length > 0;
+  function validNode(node, depth) {
+    if (++nodes > 256 || depth > 8 || !nonempty(node)) return false;
+    for (const [key, value] of Object.entries(node)) {
+      if (key === 'renderer') {
+        if (typeof value !== 'string' || !/^[a-z][a-z0-9._-]{0,63}$/.test(value)) return false;
+      } else if (key === 'layout') {
+        if (depth === 0 || value !== 'grid') return false;
+      } else if (key === 'fields') {
+        if (!model?.select || !nonempty(value)) return false;
+        for (const [alias, child] of Object.entries(value)) {
+          if (!validAlias(alias, model) || !validNode(child, depth + 1)) return false;
+        }
+      } else return false;
+    }
+    return true;
+  }
+  return nonempty(presentation) && Object.entries(presentation).every(([key, node]) =>
+    (key === 'record' || key === 'group') && validNode(node, 0));
+}
+
+// Only explicit projection edits discard fields. Scalar aliases still own a
+// renderer, but have no nested projection to which child overrides can bind.
+export function pruneView(node, select) {
+  if (!node) return;
+  const result = {};
+  if (node.renderer) result.renderer = node.renderer;
+  if (node.layout && select) result.layout = node.layout;
+  if (node.fields && select) {
+    const fields = {};
+    for (const [alias, child] of Object.entries(node.fields)) {
+      if (!Object.hasOwn(select, alias)) continue;
+      const kept = pruneView(child, select[alias].select);
+      if (kept) fields[alias] = kept;
+    }
+    if (Object.keys(fields).length) result.fields = fields;
+  }
+  if (Object.keys(result).length) return result;
+}
 
 // Resolve values, never captions or aliases. Only explicit changes of class or
 // grouping axes can discard branches; a replay must preserve every predicate.
@@ -518,6 +567,10 @@ export function hashFor(state, model) {
   }
   if (state.sort.length) params.set('sort', JSON.stringify(state.sort));
   if (state.select !== undefined) params.set('select', JSON.stringify(state.select));
+  if (state.presentation !== undefined) {
+    if (!validPresentation(state.presentation, model)) throw Error('视图设置无效。');
+    params.set('view', JSON.stringify(state.presentation));
+  }
   if (state.offset) params.set('page', String(state.offset / pageSize + 1));
   return '#?' + params;
 }
@@ -525,13 +578,13 @@ export function hashFor(state, model) {
 export function fromHash(hash, model) {
   if (!hash || hash === '#') return initial(model);
   const fail = () => {
-    throw Error('链接中的类别、筛选、分组、排序或字段选择无效。');
+    throw Error('链接中的类别、筛选、分组、排序、字段选择或视图无效。');
   };
   if (!hash.startsWith('#?')) fail();
   const params = new URLSearchParams(hash.slice(2));
   for (const key of params.keys()) {
     if (
-      !['type', 'filters', 'groups', 'group', 'sort', 'page', 'select', ...browseKeys].includes(key) ||
+      !['type', 'filters', 'groups', 'group', 'sort', 'page', 'select', 'view', ...browseKeys].includes(key) ||
       params.getAll(key).length !== 1
     )
       fail();
@@ -571,6 +624,10 @@ export function fromHash(hash, model) {
   if (params.has('select')) {
     state.select = parseSelection(params.get('select'), fail);
     if (!validSelect(state, model)) fail();
+  }
+  if (params.has('view')) {
+    state.presentation = parseSelection(params.get('view'), fail);
+    if (!validPresentation(state.presentation, model)) fail();
   }
   for (const key of browseKeys) {
     if (!params.has(key)) continue;

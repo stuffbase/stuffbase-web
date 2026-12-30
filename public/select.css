@@ -25,3 +25,10 @@
 #select-editor .select-row :is(small,button) { flex:none; }
 #select-editor .select-actions { border-top:1px solid var(--line); padding-top:8px; }
 #select-editor .select-apply { margin-left:auto; padding-inline:16px; }
+#select-editor .select-view { display:flex; gap:12px; align-items:center; padding:8px 10px; background:var(--rail); border-radius:10px; }
+#select-editor .select-view:empty { display:none; }
+#select-editor .select-view strong { flex:none; font-size:var(--body); font-weight:500; }
+#select-editor .view-picker { flex:1; min-width:0; max-width:100%; }
+#select-editor .select-row .view-picker { flex:0 1 9rem; max-width:42%; font-size:var(--meta); }
+#panels #select-editor .view-layout { width:auto; }
+#select-editor .select-view-feedback { color:var(--accent); }

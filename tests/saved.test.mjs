@@ -234,3 +234,71 @@ test('save uses group wire format without limit/cards; identity respects both or
   await ui.submit();
   assert.deepEqual(posts[1].query, { class: 'Note', filters: [], sort: [], select: {}, offset: 0 });
 });
+
+test('saved presentation is a sibling of query and layout, and part of exact replay identity', async t => {
+  const capable = { ...modern, savedPresentation: true };
+  const posts = [];
+  const ui = mount(t, async (_, body) => {
+    if (!body) return { items: [saved] };
+    posts.push(body);
+    return { items: [saved, { ...saved, id: 'new', ...body }] };
+  }, capable);
+  const leaf = { renderer: 'not.installed' };
+  const child = { renderer: 'link', fields: { name: leaf } };
+  const presentation = { record: { fields: { select: child, other: leaf } }, group: leaf };
+  const state = { ...base, presentation };
+  ui.sync(state);
+  await tick();
+  assert.equal(ui.star['aria-pressed'], 'false');
+  ui.star.onclick();
+  await ui.submit();
+  assert.deepEqual(posts, [{ action: 'save', name: '笔记', layout: 'list', presentation,
+    query: { class: 'Note', filters: [], sort: [], select: {}, offset: 0 } }]);
+  const [legacy, current] = ui.links();
+  assert.equal(current.href, hashFor({ ...state, select: {} }, capable));
+  current.onclick(event);
+  assert.deepEqual(ui.visits, [{ ...state, select: {} }]);
+  ui.sync({ ...base, presentation: { group: leaf, record: { fields: { other: leaf,
+    select: { fields: child.fields, renderer: 'link' } } } } });
+  assert.equal(current['aria-current'], 'page');
+  ui.sync({ ...state, presentation: { record: presentation.record } });
+  assert.equal(ui.star['aria-pressed'], 'false');
+  ui.sync(base);
+  assert.equal(legacy['aria-current'], 'page');
+});
+
+test('invalid saved views are never silently downgraded to plain queries', async t => {
+  const items = [null, {}, { record: {} }, { group: { renderer: '!' } }]
+    .map((presentation, i) => ({ ...saved, id: String(i), presentation }));
+  items.push({ ...saved, query: { ...base, presentation: { record: { renderer: 'card' } } } });
+  const ui = mount(t, async () => ({ items }), { ...model, savedPresentation: true });
+  ui.sync(base);
+  await tick();
+  assert.deepEqual(ui.links(), []);
+  assert.equal(ui.star['aria-pressed'], 'false');
+  assert.equal(ui.get('saved-list').children.length, items.length);
+});
+
+for (const savedPresentation of [undefined, false, 'true']) {
+  test(`savedPresentation=${JSON.stringify(savedPresentation)} warns before saving only query and layout`, async t => {
+    const posts = [];
+    const ui = mount(t, async (_, body) => {
+      if (!body) return { items: [] };
+      posts.push(body);
+      return { items: [{ ...saved, ...body }] };
+    }, { ...model, savedPresentation });
+    const state = { ...base, layout: 'grid', presentation: { record: { renderer: 'card' } } };
+    ui.sync(state);
+    await tick();
+    ui.star.onclick();
+    const hint = ui.get('saved-dialog').children[0].children.find(node => node.tag === 'p');
+    assert.match(hint.textContent, /仅保存查询和布局.*URL.*完整视图/);
+    assert.equal(ui.get('saved-submit').textContent, '仅保存查询和布局');
+    assert.equal(posts.length, 0);
+    await ui.submit();
+    assert.deepEqual(posts, [{ action: 'save', name: '笔记', query: { ...base, select: {} }, layout: 'grid' }]);
+    assert.match(ui.messages.at(-1), /URL/);
+    assert.equal(ui.star['aria-pressed'], 'false');
+    assert.equal(state.presentation.record.renderer, 'card');
+  });
+}

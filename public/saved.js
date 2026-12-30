@@ -6,17 +6,21 @@ const bytes = value => new TextEncoder().encode(JSON.stringify(value)).length;
 
 // Filter and sort object keys can come back in a different order. Arrays and
 // select aliases (at every level) are ordered and must never be sorted.
-function identity({ class: type, filters, groups, groupSelect, groupSort, sort, offset, search, select = {}, layout = 'list' }) {
-  return JSON.stringify({ type, filters, groups, groupSelect, groupSort, sort, offset, search, select, layout }, (key, value) => {
+function identity({ class: type, filters, groups, groupSelect, groupSort, sort, offset, search, select = {},
+  layout = 'list', presentation }) {
+  const state = { type, filters, groups, groupSelect, groupSort, sort, offset, search, select, layout, presentation };
+  return JSON.stringify(state, (key, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
     if (key === 'select' || key === 'groupSelect') return Object.entries(value);
-    return Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]]));
+    // View aliases are unordered, and even an alias named "select" is just data.
+    const entries = Object.keys(value).sort().map(k => [k, value[k]]);
+    return key === 'fields' ? entries : Object.fromEntries(entries);
   });
 }
 
 // A hash encoder may omit empty, unknown or ill-typed properties. Never turn
 // an obsolete saved query into a broader working link by dropping them.
-function replay({ query, layout }, model) {
+function replay({ query, layout, presentation }, model) {
   if (!query || typeof query !== 'object' || Array.isArray(query) ||
       !['list', 'grid', 'table'].includes(layout) ||
       Object.keys(query).some(key => !queryKeys.includes(key) || query[key] === null)) return;
@@ -26,6 +30,7 @@ function replay({ query, layout }, model) {
         offset < 0 || offset % pageSize || (search !== undefined && typeof search !== 'string')) return;
     const params = new URLSearchParams({ type, page: String(offset / pageSize + 1) });
     if (layout !== 'list') params.set('layout', layout);
+    if (presentation !== undefined) params.set('view', JSON.stringify(presentation));
     if (search !== undefined) params.set('search', search);
     for (const [key, value] of Object.entries(clauses)) params.set(key, JSON.stringify(value));
     return fromHash('#?' + params, model);
@@ -118,7 +123,7 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
 
   // Serialize reads and writes. The user may navigate away while a response
   // is in flight; match the returned list against the latest sync, not a snapshot.
-  async function request(body, error) {
+  async function request(body, error, partial = false) {
     if (busy || cleared) return;
     busy = true;
     update();
@@ -141,7 +146,8 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
       dialog?.close();
       list.replaceChildren(...entries.map(entry => entry.li));
       if (!entries.length) message('点标题旁的星标保存查询');
-      if (body) tell({ save:'查询已保存', rename:'查询已重命名', delete:'查询已移除' }[body.action]);
+      if (partial) tell('仅保存了查询和布局。完整视图仍保留在原 URL 中。');
+      else if (body) tell({ save:'查询已保存', rename:'查询已重命名', delete:'查询已移除' }[body.action]);
     } catch (e) {
       if (cleared) return;
       if (!body) message('读取失败').append(button('重试', () => request(), 'link'));
@@ -155,15 +161,20 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
 
   function open(item) {
     if (busy || cleared || !ready || dialog?.open) return;
-    let saved;
+    let saved, partial = false;
     if (!item) {
       if (entries.length >= 100) return tell('最多保存 100 条查询，请先移除部分查询。');
       const state = getState();
       if (!state || identity(state) !== current) return;
       const { limit, ...query } = queryBody(state, { model });
       saved = { query, layout: state.layout ?? 'list' };
+      if (state.presentation !== undefined) saved.presentation = state.presentation;
       const next = replay(saved, model);
       if (!next || identity(next) !== current) return tell('查询已失效或超出限制，无法保存。');
+      if (saved.presentation && model.savedPresentation !== true) {
+        partial = true;
+        delete saved.presentation;
+      }
     }
     let removing = false;
     const box = dialog = el('dialog');
@@ -180,12 +191,13 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
     input.autocomplete = 'off';
     input.required = true;
     input.value = item?.name ?? [...($('heading').textContent || saved.query.class)].slice(0, 100).join('');
-    const hint = el('p', '', '保存查询条件和视图，不保存数据副本。再次打开时会重新查询。');
+    const hint = el('p', '', partial ? '当前服务仅保存查询和布局。请复制当前 URL 保留完整视图。'
+      : '保存查询条件和视图，不保存数据副本。再次打开时会重新查询。');
     const error = el('p', 'saved-error');
     error.setAttribute('role', 'alert');
     const cancel = button('取消', () => box.close());
     cancel.id = 'saved-cancel';
-    const submit = el('button', 'primary', item ? '重命名' : '保存');
+    const submit = el('button', 'primary', item ? '重命名' : partial ? '仅保存查询和布局' : '保存');
     submit.type = 'submit';
     submit.id = 'saved-submit';
     if (item) {
@@ -216,12 +228,12 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
       const body = removing ? { action:'delete', id:item.id }
         : item ? { action:'rename', id:item.id, name } : { action:'save', name, ...saved };
       if (bytes(body) > 65536) {
-        error.textContent = '查询超过 64 KiB，请减少条件或字段。';
+        error.textContent = '查询超过 64 KiB，请减少条件、字段或视图设置。';
         return;
       }
       error.textContent = '';
       for (const control of form.elements) control.disabled = true;
-      await request(body, error);
+      await request(body, error, partial);
       for (const control of form.elements) control.disabled = false;
     };
     box.append(form);
