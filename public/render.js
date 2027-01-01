@@ -152,7 +152,15 @@ function row(item, labels, card, ctx, view, grid) {
   const title = `${type} #${id}`;
   open.setAttribute('aria-label', title);
   if (grid || view.face !== base.face) open.append(view.face(card ?? item, ctx, { list: !grid, labels }));
-  if (!grid) open.append(el('strong','row-title',title));
+  else if (ctx.icon) {
+    const symbol = el('span','glyph');
+    symbol.append(ctx.icon(item.type));
+    open.append(symbol);
+  }
+  if (!grid) {
+    open.append(el('strong','row-title',title));
+    if (ctx.icon) open.append(ctx.icon('arrow'));
+  }
   node.append(open);
   return node;
 }

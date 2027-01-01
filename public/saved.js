@@ -93,7 +93,7 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
       link = el('a', 'rail-link');
       link.href = href(state);
       link.title = item.name;
-      link.append(el('span', '', item.name));
+      link.append(el('span', '', item.name),icon('bookmark'));
       link.onclick = event => {
         if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();

@@ -159,6 +159,10 @@
 .record-tile:active { background:var(--tint); }
 .is-list .record-tile { min-height:52px; padding:10px var(--gap); }
 .is-list .record-tile .row-title { min-width:0; font-weight:500; }
+.is-list .record-tile > svg:last-child { margin-inline-start:auto; color:var(--muted); width:15px; }
+.is-list .schema-row + .schema-row { box-shadow:0 -1px 0 var(--line); }
+.is-list .record-tile .glyph { background:var(--subtle); }
+.is-list .record-tile:hover .glyph { background:var(--tint); }
 .is-list .record-tile > :first-child:not(.row-title) { width:38px; height:38px; flex:none; border-radius:10px; }
 .is-grid .schema-row .record-tile { border-radius:12px; overflow:hidden; }
 .is-grid .record-tile > :first-child { width:100%; height:100%; min-height:84px; padding:12px; }

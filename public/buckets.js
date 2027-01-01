@@ -129,7 +129,10 @@ export function bucketRow(group, plan, ctx, index, cover) {
   const content = plan && ctx.presentation?.render(group,ctx,true);
   if (content) {
     pick.classList.add('view-group');
-    pick.append(content,icon('arrow'));
+    const symbol = el('span','bucket-symbol');
+    const timed = plan.columns.some(c=>c.field?.kind === 'DateTime');
+    symbol.append(icon(timed ? 'calendar' : 'group'));
+    pick.append(symbol,content,icon('arrow'));
     row.append(pick);
     return row;
   }

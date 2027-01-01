@@ -14,12 +14,15 @@
 #select-editor .select-path [aria-current] { color:var(--ink); font-weight:600; }
 #select-editor .select-class { max-width:100%; color:var(--ink); }
 #select-editor .select-limit { width:64px; color:var(--ink); }
-#select-editor .select-fields { max-height:min(42dvh,380px); overflow:auto; overscroll-behavior:contain; }
+#select-editor .select-fields { max-height:min(42dvh,380px); overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
 #select-editor:has(.context-tabs) .select-fields { max-height:clamp(120px,calc(75dvh - 340px),360px); }
 #select-editor .select-actions { position:sticky; bottom:calc(-1 * var(--lg)); background:var(--surface); padding-bottom:var(--sm); }
-#select-editor .select-row { border-radius:8px; padding:1px 5px; }
+#select-editor .select-row { border-radius:8px; padding:2px 7px; margin-bottom:2px; }
 #select-editor .select-row:hover { background:var(--rail); }
 #select-editor .select-row:has(:checked) { color:var(--accent); background:var(--subtle); }
+#select-editor .select-row:has(:checked) label { font-weight:500; }
+#select-editor .select-path { font-size:var(--meta); }
+#select-editor .select-search { border-radius:9px; }
 #select-editor .select-row label { flex:1; min-width:0; cursor:pointer; overflow-wrap:anywhere; gap:var(--sm); padding-block:7px; }
 #select-editor .select-row input { width:15px; height:15px; accent-color:var(--accent); margin:0; flex:none; }
 #select-editor .select-row :is(small,button) { flex:none; }

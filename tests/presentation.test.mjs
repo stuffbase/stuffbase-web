@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createPresentation } from '../public/presentation.js';
-import { fromHash, hashFor, initial, queryBody, pruneView } from '../public/state.js';
+import { fromHash, hashFor, initial, openCollection, queryBody, pruneView, setGroups } from '../public/state.js';
 
 const scalar = key => ({key, kind:'Text',ops:['eq'],groupable:true});
 const link = (key,target) => ({...scalar(key),kind:'Link',target,many:true,scopes:[key],collection:key});
@@ -107,4 +107,85 @@ test('resource callbacks see the nested owner, not the root, and retain exact ID
   registry.render({id:1,type:'Shelf',data:{books:{items:[item],total:1}}},context);
   registry.detail(item,context);
   assert.deepEqual(ids,[item.id,item.id]);
+});
+
+const withPrice = { ...model, classes:[{ name:'Shelf', fields:[...model.classes[0].fields,
+  {...scalar('price'),kind:'UInt',ops:['eq','range'],continuous:true,groupSortable:true}] },...model.classes.slice(1)] };
+const template = { id:'shelf.summary', title:'Books and prices', group:true,
+  tree:{ use:'row', children:[
+    {use:'stack',children:[{use:'row',children:[{field:'Shelf.books',as:'who',renderer:'book'}]}]},
+    {field:'price',as:'range'},
+    {field:'$count',as:'total',valueRenderer:'sb.badge'},
+  ]} };
+
+test('drill prunes only inactive slots, their nested dependencies and empty wrappers; replay stays flat',()=>{
+  const registry = createPresentation(withPrice,[book,shelf,template]);
+  const group = ['Shelf.books','price'];
+  // A surviving alias shadows a removed slot name. Bind by path, not spelling.
+  const {select,node} = registry.compile(template.id,{type:'Shelf',group},{who:'price',author:{field:'Shelf.books',select:{}}});
+  assert.deepEqual(select.author,{field:'Shelf.books',select:{title:'Book.name'}});
+  const record = registry.compile('shelf',scope);
+  const start = {...initial(withPrice),groups:group,groupSelect:select,groupSort:[{field:'price',dir:'asc'}],
+    select:record.select,presentation:{group:node,record:record.node}};
+  const snapshot = structuredClone(start);
+  const draw = (state,data) => registry.render({data},{state,el},true);
+  const values = {who:{lower:10,upper:30},total:2};
+  const full = draw(start,{...values,author:{type:'Book',id:3,data:{title:'Alex'}}});
+  assert.equal(full.children[1].cls,'view-stack');
+  assert.match(full.textContent,/Alex#310 – 302/);
+  assert.equal(draw(start,{...values,author:null}).textContent,'—10 – 302');
+  const filters = [{field:'Shelf.books',op:'eq',value:'3'},{field:'price',op:'range',value:'10',end:'30'}];
+  const next = openCollection(start,{parts:group.map(field=>({field})),filters},withPrice);
+  assert.deepEqual(next.filters,filters);
+  assert.deepEqual(next.groups,['price']);
+  assert.deepEqual(next.groupSelect,{who:'price',total:'$count'});
+  assert.deepEqual(next.presentation.group,{renderer:template.id,fields:{total:{renderer:'sb.badge'}}});
+  assert.deepEqual(next.presentation.record,start.presentation.record);
+  assert.deepEqual(queryBody(next,{model:withPrice}).select,record.select);
+  assert.deepEqual(queryBody(next,{model:withPrice}).group,{by:['price'],select:next.groupSelect,sort:start.groupSort});
+  const replay = fromHash(hashFor(next,withPrice),withPrice);
+  assert.deepEqual(replay,next);
+  const row = draw(replay,values);
+  assert.deepEqual(row.children.slice(1).map(n=>n.cls),['view-text','view-badge']);
+  assert.equal(row.textContent,'10 – 302');
+  assert.equal(draw(replay,{who:null,total:0}).textContent,'—0');
+  assert.equal(registry.ready(template.id,next.groupSelect,{type:'Shelf',group:next.groups}),true);
+  assert.deepEqual(start,snapshot);
+  const flat = setGroups(next,[],withPrice);
+  assert.deepEqual(flat.presentation,{record:record.node});
+  assert.equal(queryBody(flat,{model:withPrice}).group,undefined);
+});
+
+test('a range-only compile skips removed link plugins, not bad paths or deselected active keys',()=>{
+  const registry = createPresentation(withPrice,[template]);
+  const scope = {type:'Shelf',group:['price']};
+  const plan = registry.compile(template.id,scope);
+  assert.deepEqual(plan.select,{range:'price',total:'$count'});
+  assert.deepEqual(plan.node.fields,{total:{renderer:'sb.badge'}});
+  assert.equal(registry.ready(template.id,{total:'$count'},scope),false);
+  assert.throws(()=>registry.compile(template.id,{...scope,group:['Shelf.books','price']}),/book/);
+  const broken = {...template,tree:{use:'row',children:[{field:'typo'},{field:'price'}]}};
+  assert.throws(()=>createPresentation(withPrice,[broken]).compile(template.id,scope));
+  const both = createPresentation(withPrice,[book,template]);
+  const defaults = {'Shelf.books':'Shelf.books',price:'price',$count:'$count'};
+  const current = {...scope,group:['Shelf.books','price']};
+  const {select} = both.compile(template.id,current,defaults,{implicit:true});
+  assert.deepEqual(Object.keys(select),['price','$count','who']);
+  assert.ok(Object.hasOwn(both.compile(template.id,current,defaults).select,'Shelf.books'));
+});
+
+test('existing JS group renderers keep their own formatting after their discrete axis disappears',()=>{
+  const r = {id:'summary',axis:'Shelf.books',group:true,select:{book:'Shelf.books',count:'$count'},
+    render({el,field,has}) {
+      const line = el('span','summary');
+      if (has('book')) line.append(field('book'));
+      line.append(field('count'),' items');
+      return line;
+    }};
+  const registry = createPresentation(withPrice,[r]);
+  const scope = {type:'Shelf',group:['price']};
+  const state = {...initial(withPrice),groups:scope.group,groupSelect:{count:'$count'},presentation:{group:{renderer:r.id}}};
+  assert.ok(registry.choices(scope,r.id).includes(r));
+  assert.equal(registry.render({data:{count:3}},{state,el},true).textContent,'3 items');
+  assert.equal(registry.ready(r.id,{},scope),false);
 });

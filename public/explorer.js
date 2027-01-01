@@ -81,6 +81,13 @@ export function createExplorer(options = {}) {
     list:'M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11',
     grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
     theme:'M20.7 14.3A9 9 0 0 1 9.7 3.3a9 9 0 1 0 11 11z',
+    sun:'M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0ZM12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5m11-11L19 5',
+    calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2ZM7 3v4m10-4v4M3 10h18M7 14h2m3 0h2m-7 3h2',
+    tag:'M3 4a1 1 0 0 1 1-1h8l9 9-9 9-9-9zM9 8a1 1 0 1 1-2 0 1 1 0 1 1 2 0',
+    link:'M10 13a4.5 4.5 0 0 0 6.5 0l3-3a4.6 4.6 0 0 0-6.5-6.5l-2 2M14 11a4.5 4.5 0 0 0-6.5 0l-3 3a4.6 4.6 0 0 0 6.5 6.5l2-2',
+    hash:'M10 3 6 21m12-18-4 18M4 9h17M3 15h17',
+    bookmark:'M6 3h12a1 1 0 0 1 1 1v17l-7-4-7 4V4a1 1 0 0 1 1-1z',
+    flatten:'M4 7V4h16v3M12 4v6m-3-3 3 3 3-3M4 15h16M4 20h16',
     search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0Zm-2 5 6 6',
     filter: 'M3 5h18M6 12h12M9 19h6',
     group: 'M3 7 12 3l9 4-9 4zM3 12l9 4 9-4M3 17l9 4 9-4',
@@ -120,6 +127,12 @@ export function createExplorer(options = {}) {
     return node;
   }
   const panels = ['type', 'filter', 'group', 'sort', 'select'];
+  if (!options.brandIcon) {
+    const mark = el('span','brand-mark');
+    mark.append(icon('group'));
+    $('sidebar').querySelector('[data-brand]').before(mark);
+  }
+  for (const id of ['filter','group']) $(id+'-section').querySelector('.rail-label').prepend(icon(id));
   for (const id of [...panels, 'menu', 'refresh', 'close-menu'])
     $(id).append(icon(id === 'close-menu' ? 'back' : id === 'type' ? 'arrow' : ['group','filter'].includes(id) ? 'plus' : id));
   $('more-actions').append(icon('more'));
@@ -127,7 +140,13 @@ export function createExplorer(options = {}) {
   for (const [id,name] of Object.entries({ grid:'grid', list:'list', table:'table', theme:'theme', 'search-go':'search',
     'clear-search':'close', 'prev-item':'arrow', 'next-item':'arrow', 'to-top':'up' }))
     $(id).append(icon(name));
-  $('theme').onclick = () => $('theme').setAttribute('aria-pressed', String(document.documentElement.classList.toggle('night')));
+  $('theme').setAttribute('aria-pressed',String(document.documentElement.classList.contains('night')));
+  $('theme').onclick = () => {
+    const night = document.documentElement.classList.toggle('night');
+    $('theme').setAttribute('aria-pressed',String(night));
+    $('theme').replaceChildren(icon(night ? 'sun' : 'theme'));
+    $('theme').title = night ? '切换到浅色模式' : '切换到深色模式';
+  };
   $('to-top').onclick = () => window.scrollTo(0,0);
   window.addEventListener('scroll', () => { $('to-top').hidden = scrollY < innerHeight; }, {passive:true});
   for (const id of ['choice-prev', 'choice-next']) $(id).append(icon('arrow'));
@@ -552,7 +571,7 @@ export function createExplorer(options = {}) {
         const node = $('result').querySelector(`.record[data-id="${resumeId}"]`);
         if (!node) return;
         const rect = node.getBoundingClientRect();
-        if (rect.top < 65 || rect.bottom > innerHeight) node.scrollIntoView({block:'center'});
+        if (rect.top < $('topbar').getBoundingClientRect().bottom || rect.bottom > innerHeight) node.scrollIntoView({block:'center'});
       }
     });
     if (!fromHistory && !keepPanel) window.scrollTo(0, 0);
@@ -727,6 +746,7 @@ export function createExplorer(options = {}) {
     const buttons = [...$('group-fields').querySelectorAll('button:enabled')];
     (buttons.find(b => b.value === f.key) ?? buttons[0] ?? $('group-search')).focus();
   }
+  const fieldIcon = field => ({ DateTime:'calendar', Link:'link', UInt:'hash', Token:'tag' })[field?.kind] || 'object';
   function drawActiveGroups() {
     const box = $('active-groups');
     box.replaceChildren();
@@ -735,7 +755,7 @@ export function createExplorer(options = {}) {
       const chip = button('', () => navigate(setGroups(state, state.groups.filter((k) => k !== key), model), { keepMenu: true }), 'chip group-chip');
       chip.title = `移除分组：${label(key)}`;
       chip.setAttribute('aria-label', `移除分组：${label(key)}`);
-      chip.append(el('span', '', label(key)), icon('close'));
+      chip.append(icon(fieldIcon(fieldFor(key))),el('span', '', label(key)), icon('close'));
       box.append(chip);
     }
   }
@@ -756,6 +776,7 @@ export function createExplorer(options = {}) {
   function syncShape() {
     const collection = dual() && !!feed?.grouped;
     const rules = collection ? state.groupSort ?? [] : state.sort;
+    $('sort').classList.toggle('used',rules.length > 0);
     $('sort').title = rules.map(({field,dir}) => `${label(field)} ${dir === 'desc' ? '↓' : '↑'}`).join('，') || '排序';
     const select = collection ? groupSelection(state, model) : state.select;
     const selectedKeys = Object.values(select ?? {}).map(entry => label(entry.field ?? entry));
@@ -1253,6 +1274,8 @@ export function createExplorer(options = {}) {
     holder.replaceChildren();
     syncControls();
     const count = filterCount(state.filters);
+    $('menu').classList.toggle('has-filters',count > 0);
+    if (!route) $('menu').setAttribute('aria-label',`搜索、已保存的查询与筛选${count ? `，当前 ${count} 项筛选` : ''}`);
     $('unfilter').hidden = !count;
     $('unfilter').disabled = !count;
     function draw(parent, siblings, prefix, ancestors) {
@@ -1296,14 +1319,18 @@ export function createExplorer(options = {}) {
           return;
         }
         const field = fieldFor(f.field);
-        const desc = [operators[f.op], description(field, f)]
+        const value = description(field,f);
+        const desc = [operators[f.op], value]
           .filter(Boolean)
           .join(' ');
         const text = `${label(f.field)} · ${desc}`;
         const chip = el('div', 'chip');
         chip.title = [text, [f.value, f.end].filter(x => x != null).join(' – ')].filter(Boolean).join('\n');
         const edit = button('', () => panel('filter', path.slice(0,-1), { path, filter:f }), 'edit');
-        edit.append(el('span','',text));
+        const copy = el('span','filter-copy');
+        copy.append(el('span','filter-key',`${label(f.field)} · ${operators[f.op]}`));
+        if (value) copy.append(el('span','filter-value',value));
+        edit.append(icon(fieldIcon(field)),copy);
         edit.setAttribute('aria-label', `编辑筛选：${text}`);
         const del = button('', remove, 'remove');
         del.setAttribute('aria-label', '移除筛选：' + [...ancestors, text].join(' › '));
@@ -1480,7 +1507,11 @@ export function createExplorer(options = {}) {
     const preview = options.preview && ((entries,index = 0) => {
       if (!denied && signal && !signal.aborted) options.preview(entries,index,{ signal, el, button, deny });
     });
-    return { state, model, fieldFor, label, names, numeral, el, icon, button, anchor, views, presentation, preview, ...extras,
+    const thumbnail = options.thumbnail && ((entry,open) => {
+      if (!denied && signal && !signal.aborted)
+        return options.thumbnail(entry,{ signal, el, deny, preview:open ?? (()=>preview?.([entry])) });
+    });
+    return { state, model, fieldFor, label, names, numeral, el, icon, button, anchor, views, presentation, preview, thumbnail, ...extras,
       sampleFace: Object.keys(state.select ?? {}).length ? sampleFace : undefined,
       sortBy(key) {
         const current = state.sort.find(rule=>rule.field===key);
@@ -1558,12 +1589,19 @@ export function createExplorer(options = {}) {
       current.total = data.total;
       const inactive = !data.grouped && state.sort.some(({field}) => !fieldFor(field)?.sortable);
       $('count').textContent = `共 ${numeral(data.total)} 条记录${state.search ? ' · ' + state.search : ''}`;
-      $('dimension').textContent = inactive ? '当前显示记录，分组专用排序已暂停' : '';
+      $('dimension').replaceChildren();
+      if (data.grouped) {
+        const axes = state.groups.map(label).join('、');
+        $('dimension').append(icon('group'),el('strong','',`按${axes}分组`),el('span','group-volume'));
+      } else if (inactive || dual()) {
+        $('dimension').append(icon('list'),el('span','',inactive ? '当前显示记录，分组专用排序已暂停' : '当前范围已展开为记录'));
+      }
       $('show-results').textContent = `查看 ${numeral(data.total)} 条结果`;
       if (data.grouped || dual()) {
         const flat = button('完全展开',
           () => navigate(setGroups(state, [], model)));
         flat.id = 'flat';
+        flat.prepend(icon('flatten'));
         flat.title = '保留筛选，平铺当前范围';
         $('summary').append(flat);
       }
@@ -1599,6 +1637,10 @@ export function createExplorer(options = {}) {
     }
     current.loaded += rows.length;
     current.more = data.more;
+    if (data.grouped) {
+      const volume = $('dimension').querySelector('.group-volume');
+      if (volume) volume.textContent = `${state.offset || data.more ? '已显示 ' : ''}${numeral(current.loaded)} 组`;
+    }
 
   }
 

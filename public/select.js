@@ -103,7 +103,7 @@ export function openSelect({ container, state, model, el, button, icon, label, n
     const count = Object.keys(levels[0].select).length;
     const subject = !dual ? '' : !validRecords ? '记录的' : '集合的';
     const current = currentNode()?.renderer;
-    const missing = current && presentation && !presentation.ready(current,levels.at(-1).select);
+    const missing = current && presentation && !presentation.ready(current,levels.at(-1).select,viewScope());
     status.textContent = commit.disabled ? `请检查${subject}预览条数与字段数量（最多 ${model.select.nodes} 项）`
       : missing ? '组件不可用或所需字段不足，将回退到默认字段。'
       : count ? `已选 ${count} 个根字段 · 按勾选顺序显示`
@@ -121,19 +121,25 @@ export function openSelect({ container, state, model, el, button, icon, label, n
     return input;
   }
 
+  function viewScope() {
+    return levels === groups && levels.length === 1
+      ? { type:state.class, group:state.groups } : { type:levels.at(-1).class };
+  }
+
   function drawView(level) {
     view.replaceChildren();
     feedback.textContent = '';
     if (!presentation || level.prefix) return;
     const group = levels === groups && levels.length === 1;
-    const scope = group ? { type:state.class, group:state.groups } : { type:level.class };
+    const scope = viewScope();
     const title = group ? '集合展示' : level.entry ? '关联项展示' : '记录展示';
     const current = currentNode()?.renderer;
-    const input = picker(presentation.choices(scope),current,title,id => {
+    const input = picker(presentation.choices(scope,current),current,title,id => {
       const node = currentNode(true);
       if (id) {
         try {
-          const { select, node:compiled } = presentation.compile(id,scope,level.select);
+          const implicit = group && groupDraft() === undefined;
+          const { select, node:compiled } = presentation.compile(id,scope,level.select,{ implicit });
           level.select = select;
           if (level.entry) level.entry.select = select;
           level.implicit = false;
