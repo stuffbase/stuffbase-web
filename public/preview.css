@@ -9,7 +9,8 @@
 body:has(.sb-preview[open]) { overflow:hidden; }
 .preview-head,.preview-tools,.preview-nav { display:flex; align-items:center; gap:8px; padding:12px 18px; }
 .preview-head { justify-content:space-between; border-bottom:1px solid var(--line); }
-.preview-info { display:grid; min-width:0; gap:2px; }
+.preview-info { display:grid; min-width:0; gap:2px; flex:1; }
+.preview-download { display:inline-flex; align-items:center; min-height:var(--control); flex:none; padding-inline:8px; color:var(--accent); }
 .preview-info strong { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:16px; }
 .preview-info small,.preview-nav { color:var(--muted); font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
 .sb-preview button { min-height:var(--control); font-size:var(--body); }

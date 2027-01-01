@@ -1,11 +1,11 @@
 import { byteText } from './format.js';
 
-// The host resolves opaque references. Viewers receive only verified bytes,
-// not the provider, an address, or a handle to the query API.
+// Only the trusted host resolves references. Byte-based viewers never need
+// a URL. Native media elements can use a host-verified same-origin resource.
 const ceiling = 32 * 1024 * 1024;
 class PreviewError extends Error {}
 
-export function createPreview({ read, viewers, maxBytes = ceiling }) {
+export function createPreview({ read, viewers, maxBytes = ceiling, nativeMedia }) {
   if (typeof read !== 'function' || !Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > ceiling)
     throw Error('无效的预览配置');
   const formats = new Map();
@@ -74,6 +74,15 @@ export function createPreview({ read, viewers, maxBytes = ceiling }) {
       const entry = entries[at];
       const { extension = '', position } = entry;
       const viewer = formats.get(extension);
+      // Let Content-Disposition: attachment initiate the download. With the
+      // download attribute WebKit can omit the gateway's same-origin metadata.
+      head.querySelector('.preview-download')?.remove();
+      const attachment = nativeMedia?.url(entry,'download');
+      if (attachment) {
+        const download = el('a','preview-download','下载');
+        download.href = attachment;
+        close.before(download);
+      }
       const name = entry.title || '未命名文件';
       title.textContent = title.title = name;
       const labels = [extension.toUpperCase()];
@@ -122,6 +131,18 @@ export function createPreview({ read, viewers, maxBytes = ceiling }) {
         });
       }
       try {
+        // A URL is not a fallback for failed verification. Opt in only for
+        // native viewers under the gateway's full size budget.
+        const src = viewer.native && limit === ceiling && nativeMedia?.url(entry,'view');
+        if (src) {
+          stage.replaceChildren();
+          return await viewer.render({ src, extension, title:name, signal, el, button, tools, stage,
+            report(message) {
+              if (signal.aborted) return;
+              nativeMedia.checkAccess?.({signal:page,deny});
+              report(message);
+            } });
+        }
         const bytes = await read(entry,{ signal, maxBytes:limit, chooseFile, fail, deny });
         if (signal.aborted) return;
         if (!(bytes instanceof Uint8Array) || bytes.byteLength > limit) fail('原件不可用或超过预览上限。');

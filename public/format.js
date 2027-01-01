@@ -69,11 +69,10 @@ export function dateRange(start, end) {
   return `${renderDate({ ...a, zone: '' })} – ${renderDate(b)}`;
 }
 
+const integers = new Intl.NumberFormat('zh-CN');
 export function numberText(value) {
   const raw = String(value ?? '');
-  if (!/^\d{4,}$/.test(raw)) return raw;
-  const first = raw.length % 3 || 3;
-  return raw.slice(0, first) + raw.slice(first).replace(/\d{3}/g, ',$&');
+  return /^[1-9]\d{3,}$/.test(raw) ? integers.format(BigInt(raw)) : raw;
 }
 
 export function numberRange(start, end) {

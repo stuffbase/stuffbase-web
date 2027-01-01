@@ -28,7 +28,7 @@ export function groupCard(group, ctx, index) {
   }
   // Older hosts supply real samples instead of projected group fields.
   const row = el('li');
-  const pick = ctx.button('', () => ctx.open(group), 'bucket');
+  const pick = ctx.groupLink(group);
   const parts = group.parts.map((part) => cell(part, ctx));
   const axes = el('span', 'bucket-name');
   axes.append(...parts);

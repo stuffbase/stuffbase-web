@@ -1,6 +1,6 @@
 {
   "name": "stuffbase-web",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "description": "A schema-driven browser for Stuffbase. No build step or runtime dependencies.",
   "repository": "https://github.com/stuffbase/stuffbase-web",

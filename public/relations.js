@@ -53,6 +53,23 @@ function mountGroup(section, item, fields, saved, ctx) {
   };
   const caption = f => `${name(f.key.split('.')[0])} · ${label?.(f.key) ?? f.key}`;
   let summaries, orders;
+  const all = el('a', 'link', '查看全部');
+  function updateLink() {
+    const state = initial(model, current.reverse.source);
+    const sort = orders.get(order.value);
+    let next;
+    try {
+      next = refine({ ...state, sort: sort ? [sort] : [] }, { field, op: 'eq', value: String(item.id) }, model);
+    } catch {
+      // An unavailable forward filter must not break the detail or broaden the query.
+      all.hidden = true;
+      all.removeAttribute('href');
+      all.onclick = null;
+      return;
+    }
+    all.hidden = false;
+    ctx.bindRoute(all, next);
+  }
   function configure(previous = {}) {
     const source = model.classes.find(c => c.name === current.reverse.source);
     const scalars = source.fields.filter(f => !f.many && !f.reverse && f.key !== 'type');
@@ -71,6 +88,7 @@ function mountGroup(section, item, fields, saved, ctx) {
     order.value = orders.has(previous.order) ? previous.order : '';
     preview.hidden = !summaries.length;
     order.hidden = !orders.size;
+    updateLink();
   }
   const prior = saved.get(current.key);
   let explicitPreview = prior?.explicitPreview === 'true';
@@ -78,7 +96,7 @@ function mountGroup(section, item, fields, saved, ctx) {
   // restore an explicit choice, never promote an old guess to a selection.
   configure({preview:explicitPreview ? prior.preview : undefined, order:prior?.order});
   preview.onchange = () => { explicitPreview = true; return load(0); };
-  order.onchange = () => load(0);
+  order.onchange = () => { updateLink(); return load(0); };
   picker.onchange = () => {
     current = fields.find(f => f.reverse.source === picker.value);
     const selected = preview.value;
@@ -86,11 +104,6 @@ function mountGroup(section, item, fields, saved, ctx) {
     if (preview.value !== selected) explicitPreview = false;
     return load(0);
   };
-  const all = button('查看全部', () => {
-    const state = initial(model, current.reverse.source);
-    const sort = orders.get(order.value);
-    ctx.navigate(refine({ ...state, sort: sort ? [sort] : [] }, { field, op: 'eq', value: String(item.id) }, model));
-  }, 'link');
   controls.append(el('span', '', '来源类型'), picker, all);
   const preferences = el('div', 'relation-controls preferences');
   for (const [text, control] of [['摘要',preview],['排序',order]]) {

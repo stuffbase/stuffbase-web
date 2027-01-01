@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { recordCard, groupCard } from '../public/cards.js';
 import { createViews } from '../public/render.js';
-import { description } from '../public/format.js';
+import { description, numberText } from '../public/format.js';
+
+test('group unsigned integers without rounding or normalizing padded or non-numeric text', () => {
+  assert.equal(numberText(1000), '1,000');
+  assert.equal(numberText('18446744073709551615'), '18,446,744,073,709,551,615');
+  for (const raw of ['0', '0000', '001234', '1234.5', '-1234', '1e30', '1234件', ' 1234'])
+    assert.equal(numberText(raw), raw);
+});
 
 // Only the DOM operations the renderer needs; no browser globals or app imports.
 function el(tag, className, text = '') {
@@ -109,14 +116,16 @@ test('detail retains recursive fields, lazy collections and navigation', () => {
     assert.equal(link.id, '18446744073709551615');
 });
 
-test('group samples reuse the type face without nesting interactive links in the group button', () => {
+test('legacy group samples reuse the type face inside one group link', () => {
   const group = { count: 2, samples: [item, item], parts: [] };
   const row = groupCard(group, { ...ctx, state: { groups: [], class: 'Batch' },
-    button: () => el('button'), open() {},
+    groupLink: group => Object.assign(el('a', 'bucket'), { group }),
   });
   assert.doesNotMatch(row.textContent,/ID:a/);
   assert.match(row.textContent,/Batch #42/);
-  assert.equal(all(row, 'a').length, 0);
+  assert.equal(all(row, 'a').length, 1);
+  assert.equal(row.children[0].group, group);
+  assert.equal(all(row, 'button').length, 0);
   assert.equal(all(row, 'details').length, 0);
   assert.equal(all(row, 'span').filter(n => n.className === 'mosaic-tile').length, 1);
 });

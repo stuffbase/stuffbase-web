@@ -30,7 +30,7 @@ function mount(t, api, modelOverride = model, icons) {
       select() {}, focus() {},
     };
   }
-  const body = el('body'), star = el('button'), section = el('section');
+  const body = el('body'), star = el('button'), section = el('details');
   star.id = 'save-query';
   section.id = 'saved-section';
   const heading = el('h1', '', '笔记');
@@ -166,12 +166,15 @@ test('named save, late reply after navigation, rename and explicit delete confir
   ui.sync({ ...base, layout: 'grid' });
   deferred.resolve({ items: [saved] });
   await saving;
+  assert.equal(ui.section.open, true);
   assert.equal(ui.star['aria-pressed'], 'false');
   ui.sync(base);
+  ui.section.open = false;
   ui.star.onclick();
   ui.get('saved-name').value = '新名称';
   await ui.submit();
   assert.deepEqual(posts[1], { action: 'rename', id: 'one', name: '新名称' });
+  assert.equal(ui.section.open, false);
   ui.star.onclick();
   ui.get('saved-remove').onclick();
   ui.get('saved-cancel').onclick();

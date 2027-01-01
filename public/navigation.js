@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 
 export function navigation({ model, names, navigate, getState, closeMenu, home }) {
+  const form = $('search-form'), input = $('search');
   let timer;
   function tell(text) {
     clearTimeout(timer);
@@ -10,31 +11,35 @@ export function navigation({ model, names, navigate, getState, closeMenu, home }
   }
   function clear() {
     clearTimeout(timer);
-    $('search').value = $('feedback').textContent = '';
-    $('clear-search').hidden = $('feedback').hidden = true;
+    input.value = $('feedback').textContent = '';
+    form.classList.remove('searched');
+    $('feedback').hidden = true;
   }
   function go(next) {
     closeMenu();
     navigate(next);
   }
 
-  $('search').maxLength = 2 * (model.browse?.maxSearch || 256);
-  $('search-form').hidden = !model.browse;
-  $('search-form').onsubmit = (event) => {
+  input.maxLength = 2 * (model.browse?.maxSearch || 256);
+  form.hidden = !model.browse;
+  form.onsubmit = (event) => {
     event.preventDefault();
     const s = getState() || home(model);
-    const search = $('search').value.trim();
+    const search = input.value.trim();
     if ([...search].length > model.browse.maxSearch) return tell(`最多搜索 ${model.browse.maxSearch} 个字符`);
-    $('search').blur();
+    input.blur();
     go({ ...s, search: search || undefined, offset: 0 });
   };
-  $('search').oninput = () => { $('clear-search').hidden = !$('search').value && !getState()?.search; };
-  $('clear-search').onclick = () => {
-    $('search').value = '';
-    $('clear-search').hidden = true;
-    if (getState()?.search) go({ ...getState(), search: undefined, offset: 0 });
+  // WebKit's native clear sends a trusted Event but no search event. Text
+  // editing (including deleting the last character or IME) sends InputEvent.
+  if ('onsearch' in input) input.onsearch = () => { if (!input.value) form.reset(); };
+  else input.oninput = event => {
+    if (!input.value && event.isTrusted && !(event instanceof InputEvent)) form.reset();
   };
-  $('search').onsearch = () => { if (!$('search').value && getState()?.search) $('clear-search').click(); };
+  form.onreset = () => {
+    const s = getState();
+    if (s?.search) go({ ...s, search: undefined, offset: 0 });
+  };
 
   for (const layout of ['list', 'grid', 'table']) $(layout).onclick = () => {
     const s = getState();
@@ -42,9 +47,9 @@ export function navigation({ model, names, navigate, getState, closeMenu, home }
   };
 
   function sync(s) {
-    $('search').value = s.search || '';
-    $('search').placeholder = `在 ${names[s.class] || s.class} 中搜索`;
-    $('clear-search').hidden = !s.search;
+    input.value = s.search || '';
+    input.placeholder = `在 ${names[s.class] || s.class} 中搜索`;
+    form.classList.toggle('searched', !!s.search);
     for (const layout of ['list', 'grid', 'table'])
       $(layout).setAttribute('aria-pressed', String((s.layout || 'list') === layout));
   }

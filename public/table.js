@@ -48,7 +48,7 @@ export function projectedSummary(ctx, limit) {
   };
 }
 
-// Mosaic tiles live inside a button: no nested anchors or filter controls.
+// Mosaic tiles live inside the group link: no nested anchors or filter controls.
 export function sampleFace(item, ctx) {
   const face = ctx.el('span', 'cover-copy schema-face');
   const lines = projectedSummary(ctx,2)(item);

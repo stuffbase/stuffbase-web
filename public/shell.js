@@ -12,16 +12,16 @@ export function mountShell(brand, icon) {
         <div class="brand">
           <button id="close-menu" class="icon-only mobile" aria-label="返回结果"></button>
           <span data-brand></span><strong class="mobile">查询</strong>
-          <button id="theme" class="icon-only" aria-label="切换深浅外观" title="切换深浅外观"></button>
+          <button id="theme" class="icon-only" aria-label="深色模式"></button>
         </div>
         <div id="rail">
           <form id="search-form" role="search">
             <button type="submit" id="search-go" class="icon-only" aria-label="搜索"></button>
             <input type="search" id="search" aria-label="搜索资料" placeholder="搜索资料" enterkeyhint="search" autocomplete="off" />
             <kbd aria-hidden="true">/</kbd>
-            <button type="button" id="clear-search" class="icon-only" aria-label="清空搜索" hidden></button>
+            <button type="reset" id="clear-search" class="icon-only" aria-label="清空搜索"></button>
           </form>
-          <section id="saved-section" hidden aria-label="已保存的查询"></section>
+          <details id="saved-section" hidden open></details>
           <section id="filter-section" class="rail-section" aria-label="筛选">
             <div class="rail-head">
               <span class="rail-label">筛选条件</span>
@@ -29,13 +29,13 @@ export function mountShell(brand, icon) {
               <button id="filter" class="icon-only" aria-label="添加筛选" title="添加筛选" aria-expanded="false" aria-controls="filter-panel"></button>
             </div>
             <button id="type" aria-expanded="false" aria-controls="type-panel">类型<strong id="type-name"></strong></button>
-            <div id="type-panel" class="flyout" role="dialog" aria-label="选择类型" hidden>
+            <dialog id="type-panel" class="flyout" aria-label="选择类型" autofocus>
               <div class="editor-head">选择类型</div>
               <input id="type-search" type="search" placeholder="搜索类型…" aria-label="搜索类型" />
               <nav id="tree" aria-label="类型树"></nav>
-            </div>
+            </dialog>
             <div id="chips"></div>
-            <form id="filter-panel" class="flyout" role="dialog" aria-label="筛选条件" hidden>
+            <dialog id="filter-panel" class="flyout" aria-label="筛选条件"><form id="filter-form" tabindex="-1" autofocus>
               <div class="editor-head"><button id="field-back" type="button" class="link" hidden>‹ 字段</button><strong id="filter-caption">添加筛选</strong></div>
               <div id="field-picker">
                 <div class="field-tools">
@@ -70,7 +70,7 @@ export function mountShell(brand, icon) {
               <label id="end-row" hidden>上限<input id="end" autocomplete="off" /></label>
               <button id="apply-filter" type="submit" class="primary">添加筛选</button>
               </div>
-            </form>
+            </form></dialog>
           </section>
           <section id="group-section" class="rail-section" aria-label="分组">
             <div class="rail-head">
@@ -79,7 +79,7 @@ export function mountShell(brand, icon) {
               <button id="group" class="icon-only" title="添加分组" aria-label="添加分组" aria-expanded="false" aria-controls="group-panel"></button>
             </div>
             <div id="active-groups"></div>
-            <div id="group-panel" class="flyout" role="dialog" aria-label="选择分组" hidden>
+            <dialog id="group-panel" class="flyout" aria-label="选择分组" autofocus>
               <div class="editor-head">分组依据</div>
               <div class="field-tools">
                 <input id="group-search" type="search" placeholder="搜索分组字段或类型…" aria-label="搜索分组字段" />
@@ -87,7 +87,7 @@ export function mountShell(brand, icon) {
               </div>
               <div id="group-path" class="field-path" aria-label="分组路径"></div>
               <div id="group-fields"></div>
-            </div>
+            </dialog>
           </section>
         </div>
         <button class="mobile primary" id="show-results">查看结果</button>
@@ -118,7 +118,7 @@ export function mountShell(brand, icon) {
             </div>
             <button id="refresh" class="icon-only" aria-label="刷新" title="从服务重新查询"><span>刷新</span></button>
           </div>
-          <div id="dismiss-actions" aria-hidden="true"></div>
+          <dialog id="actions-dialog" aria-label="显示选项"></dialog>
           <div id="detail-actions" hidden>
             <button id="prev-item" class="icon-only" aria-label="上一条" title="上一条（←）" hidden></button>
             <span id="item-position"></span>
@@ -126,11 +126,11 @@ export function mountShell(brand, icon) {
           </div>
         </header>
         <div id="panels">
-          <div id="select-panel" class="flyout" role="dialog" aria-label="显示字段" hidden>
+          <dialog id="select-panel" class="flyout" aria-label="显示字段" autofocus>
             <div class="editor-head">字段与展示</div>
             <div id="select-editor"></div>
-          </div>
-          <div id="sort-panel" class="flyout" role="dialog" aria-label="排序" hidden>
+          </dialog>
+          <dialog id="sort-panel" class="flyout" aria-label="排序" autofocus>
             <div class="group-heading editor-head">
               <strong id="sort-heading"></strong>
               <button id="unsort" class="link">清空排序</button>
@@ -141,7 +141,7 @@ export function mountShell(brand, icon) {
               <button id="sort-add">添加排序</button>
               <small id="sort-hint"></small>
             </div>
-          </div>
+          </dialog>
         </div>
         <div id="notice-bar" role="status" hidden></div>
         <div id="reader" hidden>

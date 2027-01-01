@@ -134,6 +134,20 @@ test('native media players have controls, no autoplay and release sources on abo
   }
 });
 
+test('native media uses its assigned resource and detaches it on close without a blob',async()=>{
+  for (const [viewer,extension] of [[imageViewer,'jpg'],[audioViewer,'wav'],[videoViewer,'mp4']]) {
+    const stage = el('div'), ctl = new AbortController();
+    assert.equal(viewer.native,true);
+    await viewer.render({extension,src:'/fixture/view',signal:ctl.signal,el,stage,report:assert.fail});
+    const node = stage.children[0];
+    assert.equal(node.src,'/fixture/view');
+    if (node.tag !== 'img') assert.equal(node.preload,'metadata');
+    ctl.abort();
+    assert.equal(node.src,undefined);
+  }
+  assert.ok(!textViewer.native);
+});
+
 test('invalid headers fail closed; native decode errors report once and stop playback',async()=>{
   for (const viewer of [imageViewer,audioViewer,videoViewer])
     for (const ext of viewer.extensions) await rejects(viewer,ext,utf8('private'));

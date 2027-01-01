@@ -46,13 +46,16 @@ function imageSize(bytes, mime) {
 const images = { jpg:'image/jpeg', jpeg:'image/jpeg', png:'image/png', gif:'image/gif', webp:'image/webp' };
 const tooLarge = (w,h) => w > 32768 || h > 32768 || w*h > 40_000_000;
 export const imageViewer = {
+  native:true,
   extensions:Object.keys(images),
-  async render({ bytes, extension, title, signal, el, button, objectURL, tools, stage, report }) {
+  async render({ bytes, src, extension, title, signal, el, button, objectURL, tools, stage, report }) {
     if (signal.aborted) return;
     const mime = images[extension];
-    const [w,h] = imageSize(bytes,mime) || [];
-    if (!w || !h) return report('图片格式不匹配或已损坏');
-    if (tooLarge(w,h)) return report('图片尺寸过大');
+    if (!src) {
+      const [w,h] = imageSize(bytes,mime) || [];
+      if (!w || !h) return report('图片格式不匹配或已损坏');
+      if (tooLarge(w,h)) return report('图片尺寸过大');
+    }
     const img = el('img','preview-image');
     img.alt = title;
     img.addEventListener('error', () => report('图片解码失败'), { signal });
@@ -66,7 +69,7 @@ export const imageViewer = {
         button('适应', () => img.removeAttribute('width')), button('原图', () => { img.width = img.naturalWidth; }));
     }, { signal, once:true });
     signal.addEventListener('abort', () => img.removeAttribute('src'), { once:true });
-    img.src = objectURL(mime);
+    img.src = src || objectURL(mime);
     stage.append(img);
   },
 };
@@ -124,12 +127,13 @@ function mp4(bytes) {
 
 function player(tag, formats) {
   return {
+    native:true,
     extensions:Object.keys(formats),
-    async render({ bytes, extension, signal, el, objectURL, stage, report }) {
+    async render({ bytes, src, extension, signal, el, objectURL, stage, report }) {
       if (signal.aborted) return;
       if (!Object.hasOwn(formats,extension)) return report('不支持此媒体格式');
       const [mime, matches] = formats[extension];
-      if (!matches(bytes)) return report('媒体格式不匹配或已损坏');
+      if (!src && !matches(bytes)) return report('媒体格式不匹配或已损坏');
       const media = el(tag,`preview-${tag}`);
       media.controls = true;
       media.preload = 'metadata';
@@ -140,9 +144,37 @@ function player(tag, formats) {
         media.removeAttribute('src');
         media.load();
       }, { once:true });
-      media.src = objectURL(mime);
+      media.src = src || objectURL(mime);
       stage.append(media);
     },
+  };
+}
+
+// No script queue, object URLs or original reads. The browser chooses when
+// to load the small derivative. The button still works if the image fails.
+export function nativeThumbnails(provider) {
+  return (entry,{el,signal,deny,preview}) => {
+    const button = el('button','sb-thumbnail');
+    button.type = 'button';
+    button.setAttribute('aria-label',`预览 ${entry.title || entry.extension}`);
+    button.addEventListener('click',preview,{signal});
+    const image = el('img','sb-thumb-image');
+    image.alt = '';
+    image.loading = 'lazy';
+    image.decoding = 'async';
+    const src = !signal.aborted && provider.url(entry,'thumbnail');
+    function fallback() {
+      image.replaceWith(el('span','sb-thumb-fallback','缩略图不可用，点击预览'));
+    }
+    button.append(image);
+    if (entry.kind === 'video' || entry.kind === 'audio') button.append(el('span','sb-thumb-play','▶'));
+    if (entry.kind === 'pdf') button.append(el('span','sb-thumb-pdf','PDF'));
+    if (src) {
+      image.addEventListener('error',()=>{ fallback(); provider.checkAccess?.({signal,deny}); },{once:true,signal});
+      signal.addEventListener('abort',()=>image.removeAttribute('src'),{once:true});
+      image.src = src;
+    } else fallback();
+    return button;
   };
 }
 

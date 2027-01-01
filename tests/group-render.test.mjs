@@ -37,7 +37,7 @@ function context(state) {
     state: { class: 'Entry', groups: ['owner'], ...state }, model, el,
     label: key => key, numeral: String, names: {}, icon: name => el('svg', name),
     fieldFor: key => model.classes[0].fields.find(f => f.key === key),
-    button: (text, click, cls) => Object.assign(el('button', cls, text), { click }),
+    groupLink: group => Object.assign(el('a', 'bucket'), { group }),
   };
 }
 
@@ -50,21 +50,20 @@ const group = {
 };
 
 for (const layout of ['list', 'table', 'grid']) {
-  test(`${layout}: render only selected aliases and drill down from a single button`, () => {
+  test(`${layout}: render only selected aliases inside a single group link`, () => {
     const ctx = context({ layout, groupSelect: {
       who: { field: 'owner', select: { aliases: 'names' } }, amount: '$count',
     } });
-    let opened;
-    ctx.open = value => { opened = value; };
     const result = layout === 'grid' ? groupCard(group, ctx) : groupList({ groups: [group] }, ctx);
-    const [button] = byClass(result, 'bucket');
-    assert.deepEqual(nodes(result).filter(n => ['a', 'button'].includes(n.tag)), [button]);
-    assert.match(button.textContent, /甲.*乙.*3 项/);
-    assert.doesNotMatch(button.textContent, /隐藏|旧标题|999|\[object/);
-    assert.match(byClass(button, 'number')[0].textContent, /37/);
+    const [link] = byClass(result, 'bucket');
+    assert.deepEqual(nodes(result).filter(n => ['a', 'button'].includes(n.tag)), [link]);
+    assert.equal(link.tag, 'a');
+    assert.equal(link.group, group);
+    assert.match(link['aria-label'], /who：甲.*乙.*amount：37/);
+    assert.match(link.textContent, /甲.*乙.*3 项/);
+    assert.doesNotMatch(link.textContent, /隐藏|旧标题|999|\[object/);
+    assert.match(byClass(link, 'number')[0].textContent, /37/);
     assert.equal(byClass(result, layout === 'grid' ? 'schema-face' : 'bucket-count').length, 1);
-    button.click();
-    assert.equal(opened, group);
   });
 }
 
@@ -75,10 +74,10 @@ test('default projection uses returned scalars, ranges and missing part labels',
   const data = { owner: '23', active: false, size: { lower: 12, upper: 15 }, tag: null,
     time: { lower: '2025-01-01T00:00:00Z', upper: '2025-01-02T00:00:00Z' }, $count: 47 };
   const result = groupList({ groups: [{ parts, data }] }, ctx);
-  const [button] = byClass(result, 'bucket');
-  assert.match(button.textContent, /#23.*12.*15.*否.*2025.*未设置.*47/);
-  assert.equal(byClass(button, 'absent').length, 1);
-  assert.equal(byClass(button, 'continuous').length, 2);
+  const [link] = byClass(result, 'bucket');
+  assert.match(link.textContent, /#23.*12.*15.*否.*2025.*未设置.*47/);
+  assert.equal(byClass(link, 'absent').length, 1);
+  assert.equal(byClass(link, 'continuous').length, 2);
 });
 
 test('empty and count-only projections distinguish rows without implicit fields', () => {

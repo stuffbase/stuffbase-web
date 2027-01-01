@@ -30,7 +30,7 @@ import {
 import { linkedRoute, parseRoute as parse, routeHash as encode, tokenTarget, withToken } from './browse.js';
 import { createViews } from './render.js';
 import { createPresentation } from './presentation.js';
-import { description as describeFilter } from './format.js';
+import { description as describeFilter, numberText as numeral } from './format.js';
 import { navigation } from './navigation.js';
 import { groupList } from './buckets.js';
 import { recordCard, groupCard, recordHeader } from './cards.js';
@@ -75,7 +75,6 @@ export function createExplorer(options = {}) {
     present: '有值',
   };
   let label, filterPicker, groupPicker;
-  const numeral = (n) => n.toLocaleString('zh-CN');
   const paths = {
     star:'M12 3l2.8 5.8 6.4.9-4.6 4.5 1.1 6.4-5.7-3-5.7 3 1.1-6.4-4.6-4.5 6.4-.9z',
     table:'M3 4h18v16H3zM3 9h18M3 14h18M9 9v11M15 9v11',
@@ -139,15 +138,21 @@ export function createExplorer(options = {}) {
     $(id).append(icon(id === 'close-menu' ? 'back' : id === 'type' ? 'arrow' : ['group','filter'].includes(id) ? 'plus' : id));
   $('more-actions').append(icon('more'));
   $('sort-add').prepend(icon('plus'));
-  for (const [id,name] of Object.entries({ grid:'grid', list:'list', table:'table', theme:'theme', 'search-go':'search',
+  for (const [id,name] of Object.entries({ grid:'grid', list:'list', table:'table', 'search-go':'search',
     'clear-search':'close', 'prev-item':'arrow', 'next-item':'arrow', 'to-top':'up' }))
     $(id).append(icon(name));
-  $('theme').setAttribute('aria-pressed',String(document.documentElement.classList.contains('night')));
-  $('theme').onclick = () => {
-    const night = document.documentElement.classList.toggle('night');
+  const dark = matchMedia('(prefers-color-scheme: dark)');
+  function setTheme(night) {
+    document.documentElement.classList.toggle('night', night);
     $('theme').setAttribute('aria-pressed',String(night));
     $('theme').replaceChildren(icon(night ? 'sun' : 'theme'));
     $('theme').title = night ? '切换到浅色模式' : '切换到深色模式';
+  }
+  setTheme(dark.matches);
+  dark.onchange = () => setTheme(dark.matches);
+  $('theme').onclick = () => {
+    dark.onchange = null;
+    setTheme(!document.documentElement.classList.contains('night'));
   };
   $('to-top').onclick = () => window.scrollTo(0,0);
   window.addEventListener('scroll', () => { $('to-top').hidden = scrollY < innerHeight; }, {passive:true});
@@ -175,7 +180,8 @@ export function createExplorer(options = {}) {
       page?.leave();
       feed = null;
       request?.abort();
-      resetChoices();
+      panel(null);
+      closeMenu();
       $('shell').hidden = true;
       $('connect').hidden = false;
       document.title = `${brand} · 浏览`;
@@ -198,7 +204,7 @@ export function createExplorer(options = {}) {
       ])
         $(id).replaceChildren();
       $('notice-bar').hidden = true;
-      $('filter-panel').reset();
+      $('filter-form').reset();
       chosenValue = undefined;
       $('connection-status').textContent = '访问已失效或被拒绝，请重新加载页面。';
       $('retry').hidden = false;
@@ -309,44 +315,45 @@ export function createExplorer(options = {}) {
   const narrow = matchMedia('(max-width: 860px)');
   const touch = matchMedia('(pointer: coarse)');
   $('menu').setAttribute('aria-expanded',String(!narrow.matches));
-  // Reuse the same controls on both layouts. Compact screens have only
-  // one foreground pane and one dismissible layer at a time.
+  // Native modal dialogs own their close requests. Only watch the sidebar
+  // while it is the foreground layer.
   let watcher;
   function watchDismiss() {
     watcher?.destroy();
-    if (!window.CloseWatcher || !narrow.matches || !(activePanel || $('shell').classList.contains('open') || actionsOpen())) return;
+    if (!window.CloseWatcher || activePanel || !$('shell').classList.contains('open')) return;
     watcher = new CloseWatcher();
-    watcher.onclose = dismiss;
+    watcher.onclose = closeMenu;
   }
-  const actionsOpen = () => $('more-actions').getAttribute('aria-expanded') === 'true';
+  const actions = $('view-actions');
+  const actionsDialog = $('actions-dialog');
   function viewOptions(open) {
+    if (actionsDialog.open === open) return;
+    // Keep a regular inline toolbar on desktop, using the same buttons in
+    // a modal menu on compact screens.
+    if (open) {
+      actionsDialog.append(actions);
+      actionsDialog.showModal();
+    } else {
+      actionsDialog.close();
+      actionsDialog.before(actions);
+    }
     $('more-actions').setAttribute('aria-expanded',String(open));
-    watchDismiss();
   }
-  $('more-actions').onclick = e => {
-    viewOptions(!actionsOpen());
-    if (actionsOpen() && !e.detail) $('view-actions').querySelector('button:enabled:not([hidden])')?.focus();
-  };
-  $('dismiss-actions').onclick = () => viewOptions(false);
-  $('view-actions').addEventListener('keydown', e => {
-    if (!actionsOpen() || !['ArrowUp','ArrowDown','Home','End'].includes(e.key)) return;
+  $('more-actions').onclick = () => viewOptions(true);
+  actions.addEventListener('keydown', e => {
+    if (!actionsDialog.open || !['ArrowUp','ArrowDown','Home','End'].includes(e.key)) return;
     e.preventDefault();
-    const buttons = [...$('view-actions').querySelectorAll('button:enabled:not([hidden])')];
+    const buttons = [...actions.querySelectorAll('button:enabled:not([hidden])')];
     const index = buttons.indexOf(e.target) + (e.key === 'ArrowUp' ? -1 : 1);
     buttons[e.key === 'Home' ? 0 : e.key === 'End' ? buttons.length-1 : (index+buttons.length)%buttons.length]?.focus();
   });
-  $('view-actions').addEventListener('click', e => {
-    if (actionsOpen() && e.target.closest('#layouts button')) viewOptions(false);
+  actions.addEventListener('click', e => {
+    if (actionsDialog.open && e.target.closest('#layouts button')) viewOptions(false);
   });
   function dismiss() {
-    if (activePanel) {
-      const trigger = $(activePanel);
-      panel(null);
-      (trigger.getClientRects().length ? trigger : $('more-actions')).focus({preventScroll:true});
-    } else if (actionsOpen()) {
-      viewOptions(false);
-      $('more-actions').focus({preventScroll:true});
-    } else if ($('shell').classList.contains('open')) closeMenu();
+    if (activePanel) panel(null);
+    else if (actionsDialog.open) viewOptions(false);
+    else if ($('shell').classList.contains('open')) closeMenu();
     else return false;
     return true;
   }
@@ -376,7 +383,6 @@ export function createExplorer(options = {}) {
     watchDismiss();
   }
   narrow.addEventListener('change', () => {
-    viewOptions(false);
     panel(null);
     if (!narrow.matches) closeMenu();
     if (!route) $('menu').setAttribute('aria-expanded', String(!narrow.matches && !$('shell').classList.contains('folded')));
@@ -448,16 +454,19 @@ export function createExplorer(options = {}) {
       loaded: route ? 0 : feed?.loaded || 0,
       pages: Number($('detail').querySelector('[data-pages]')?.dataset.pages || 0) }, '');
   }
-  function anchor(target, cls, text) {
-    const a = el('a', cls, text);
-    a.href = routeHash(state, target, model);
-    a.dataset.id = target.id;
+  function bindRoute(a, next, item) {
+    a.href = routeHash(next, item, model);
     a.onclick = (e) => {
       if (e.button || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
       e.preventDefault();
-      navigate(state, { item: target });
+      navigate(next, { item });
     };
     return a;
+  }
+  function anchor(target, cls, text) {
+    const a = el('a', cls, text);
+    a.dataset.id = target.id;
+    return bindRoute(a, state, target);
   }
   function reading(open) {
     $('reader').hidden = $('detail-actions').hidden = !open;
@@ -511,10 +520,6 @@ export function createExplorer(options = {}) {
     return ctl.signal;
   }
   // The query is the destination. The browser history is the only trail.
-  function enterRange(group) {
-    navigate(openCollection(state,group,model));
-  }
-
   function navigate(next, { replace = false, keepPanel = false, keepMenu = false, fromHistory = false, item, notices = [] } = {}) {
     if (denied) return;
     viewOptions(false);
@@ -765,14 +770,14 @@ export function createExplorer(options = {}) {
     const fCount = state ? filterCount(state.filters) : 0;
     $('ungroup').hidden = !axes.length;
     $('ungroup').disabled = !axes.length;
-    if ($('sort-panel').hidden) $('sort-rows').replaceChildren();
+    if (!$('sort-panel').open) $('sort-rows').replaceChildren();
     drawActiveGroups();
     if (!state) return;
     syncShape();
     $('filter').disabled = !selected().fields.some(f => f.ops.length || expandable(f)) || fCount >= model.limits.filters;
     $('sort').disabled = !dual() && !sortKeys(state, model).length && !canExpandSort();
-    if (!$('sort-panel').hidden) drawSort();
-    if (!$('group-panel').hidden) groupPicker.draw();
+    if ($('sort-panel').open) drawSort();
+    if ($('group-panel').open) groupPicker.draw();
   }
   function syncShape() {
     const collection = dual() && !!feed?.grouped;
@@ -916,26 +921,33 @@ export function createExplorer(options = {}) {
     $('apply-filter').textContent = editing ? '更新筛选' : '添加筛选';
     configureField();
     if (touch.matches) {
-      $('filter-panel').focus({preventScroll:true});
+      $('filter-form').focus({preventScroll:true});
       $('filter-panel').scrollTop = 0;
     } else ($('choice-panel').hidden ? $('operator') : $('choice-search')).focus();
   }
   function panel(id, memberPath, edit) {
-    if (id) $('feedback').hidden = true;
+    viewOptions(false);
+    if (activePanel) {
+      $(activePanel + '-panel').close();
+      $(activePanel).setAttribute('aria-expanded', 'false');
+      $('shell').append($('feedback'));
+    }
     activePanel = id;
-    if (actionsOpen()) viewOptions(false);
     watchDismiss();
     editing = edit;
-    for (const name of panels) {
-      const open = name === id;
-      $(name + '-panel').hidden = !open;
-      $(name + '-shade').hidden = !open;
-      $(name).setAttribute('aria-expanded', String(open));
-    }
     preferredMember = memberPath;
     resetChoices();
     $('member-scopes').replaceChildren();
     $('member-hint').replaceChildren();
+    if (!id) return;
+    const sheet = $(id + '-panel');
+    $(id).setAttribute('aria-expanded', 'true');
+    $('feedback').hidden = true;
+    if (narrow.matches) {
+      // Validation messages outside a modal would be covered and inert.
+      sheet.append($('feedback'));
+      sheet.showModal();
+    } else sheet.show();
     if (id === 'filter') {
       if (edit) {
         const { filter:f } = edit;
@@ -976,34 +988,36 @@ export function createExplorer(options = {}) {
         } });
       if (!touch.matches) $('select-editor').querySelector('input[type=search]')?.focus();
     }
-    if (id) {
-      const sheet = $(id + '-panel');
-      if (!sheet.contains(document.activeElement)) sheet.focus({preventScroll:true});
-      sheet.scrollTop = 0;
-    }
+    sheet.scrollTop = 0;
   }
   for (const name of panels) {
-    $(name + '-panel').tabIndex = -1;
     $(name).onclick = () => panel(activePanel === name ? null : name);
-    // Keep the shield mounted until click, not just pointerdown. Otherwise
-    // the tap that dismisses a sheet can also open a row underneath it.
-    const shade = el('div','panel-shade');
-    shade.id = name + '-shade';
-    shade.hidden = true;
-    shade.setAttribute('aria-hidden','true');
-    shade.onclick = dismiss;
-    $(name + '-panel').before(shade);
     const close = button('', dismiss, 'icon-only');
     close.setAttribute('aria-label', '关闭面板');
     close.append(icon('close'));
     $(name + '-panel').querySelector('.editor-head').append(close);
   }
+  for (const dialog of [actionsDialog, ...panels.map(name => $(name + '-panel'))]) {
+    dialog.oncancel = e => {
+      e.preventDefault();
+      dismiss();
+    };
+    // closedby="any" can dismiss on pointerup before the synthetic touch
+    // click, activating an underlying record. Keep ::backdrop until click.
+    dialog.onclick = e => {
+      if (e.target !== dialog || !dialog.matches(':modal')) return;
+      const r = dialog.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX >= r.right || e.clientY < r.top || e.clientY >= r.bottom) dismiss();
+    };
+  }
   document.addEventListener('pointerdown', e => {
-    if (actionsOpen() && !e.target.closest('#view-actions,#more-actions,#dismiss-actions')) viewOptions(false);
-    if (activePanel && !e.target.closest('.panel-shade') && !$(activePanel + '-panel').contains(e.target) && !$(activePanel).contains(e.target)) panel(null);
+    if (!narrow.matches && activePanel && !$(activePanel + '-panel').contains(e.target) && !$(activePanel).contains(e.target)) panel(null);
   });
   document.addEventListener('keydown', e => {
-    if (e.key === 'Escape' && !document.querySelector('dialog[open]') && dismiss()) e.preventDefault();
+    if (e.key !== 'Escape') return;
+    // A search input otherwise consumes Escape to clear text before cancel.
+    if (document.querySelector('dialog:modal') && !e.target.matches('.flyout input[type=search]')) return;
+    if (dismiss()) e.preventDefault();
   });
 
   function configureField() {
@@ -1027,7 +1041,7 @@ export function createExplorer(options = {}) {
   function configureOperator() {
     const op = $('operator').value;
     const { kind, choices } = currentField();
-    if (!$('filter-panel').hidden) configureMembers();
+    if ($('filter-panel').open) configureMembers();
     const needsValue = !['missing', 'present'].includes(op);
     $('bool-row').hidden = !needsValue || kind !== 'Bool';
     $('bool').disabled = $('bool-row').hidden;
@@ -1136,7 +1150,7 @@ export function createExplorer(options = {}) {
     choiceTimer = setTimeout(() => loadChoices(0), 200);
   }
   async function loadChoices(offset) {
-    if (denied || $('filter-panel').hidden || $('choice-panel').hidden) return;
+    if (denied || !$('filter-panel').open || $('choice-panel').hidden) return;
     clearTimeout(choiceTimer);
     suggestions?.abort();
     const ctl = (suggestions = new AbortController());
@@ -1158,7 +1172,7 @@ export function createExplorer(options = {}) {
           // A single-line input strips CR/LF. Keep the original token until the user edits it.
           chosenValue = value;
           $('value').value = /[\r\n]/.test(value) ? JSON.stringify(value) : value;
-          $('filter-panel').requestSubmit();
+          $('filter-form').requestSubmit();
         }, 'choice');
         item.value = value;
         const shown = views.format(currentField(), { op:'eq', value:label }) ?? label;
@@ -1214,7 +1228,7 @@ export function createExplorer(options = {}) {
     else showCondition();
   };
   $('operator').onchange = configureOperator;
-  $('filter-panel').onsubmit = (event) => {
+  $('filter-form').onsubmit = (event) => {
     event.preventDefault();
     if (!$('field-picker').hidden) return;
     const f = { field: $('field').value, op: $('operator').value };
@@ -1530,9 +1544,12 @@ export function createExplorer(options = {}) {
         try { navigate(refine(state, {field:key,op,value}, model, [])); }
         catch { workspace.tell('筛选条件无效或过多。'); }
       },
-      open(group) {
-        try { enterRange(group); }
-        catch (error) { $('dimension').textContent = error.message; }
+      bindRoute,
+      groupLink(group) {
+        try { return bindRoute(el('a', 'bucket'), openCollection(state, group, model)); }
+        catch (error) {
+          return button('', () => { $('dimension').textContent = error.message; }, 'bucket');
+        }
       },
       link(item,id,key,text) {
         return anchor(linkedRoute(state,route,item.type,id,key,model),'entity-link',text);
@@ -1554,19 +1571,19 @@ export function createExplorer(options = {}) {
     const nav = $('paginator');
     nav.replaceChildren();
     if (!current.more && !state.offset && current.loaded <= pageSize) return;
-    const move = (delta) => navigate({ ...state, offset:state.offset + delta * pageSize });
-    const prev = button('',() => move(-1),'icon-only');
-    const next = button('',() => move(1),'icon-only');
-    prev.setAttribute('aria-label','上一页');
-    next.setAttribute('aria-label','下一页');
-    prev.append(icon('back'));
-    next.append(icon('arrow'));
-    prev.disabled = state.offset === 0;
-    next.disabled = !current.more;
-    const page = numeral(state.offset / pageSize + 1);
-    const text = current.grouped ? `第 ${page} 页` : `${page} / ${numeral(Math.ceil(current.total / pageSize))}`;
-    if (current.loaded <= pageSize) nav.append(prev, el('span','',text), next);
-    else nav.append(el('span','',`已显示 ${numeral(current.loaded)} 项`));
+    function step(delta, disabled, name, label) {
+      const node = disabled ? button('', null, 'icon-only')
+        : bindRoute(el('a', 'icon-only'), { ...state, offset:state.offset + delta * pageSize });
+      if (disabled) node.disabled = true;
+      node.setAttribute('aria-label', label);
+      node.append(icon(name));
+      return node;
+    }
+    if (current.loaded <= pageSize) {
+      const page = numeral(state.offset / pageSize + 1);
+      const text = current.grouped ? `第 ${page} 页` : `${page} / ${numeral(Math.ceil(current.total / pageSize))}`;
+      nav.append(step(-1, !state.offset, 'back', '上一页'), el('span','',text), step(1, !current.more, 'arrow', '下一页'));
+    } else nav.append(el('span','',`已显示 ${numeral(current.loaded)} 项`));
     if (current.more && options.continuous) {
       const more = button('显示更多',load);
       more.id = 'more';

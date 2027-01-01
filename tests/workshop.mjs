@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
 
-const { chromium } = createRequire(import.meta.url)('playwright-core');
+const { chromium, webkit } = createRequire(import.meta.url)('playwright-core');
 const example = process.env.STUFFBASE_EXAMPLE;
 assert.ok(example, 'Set STUFFBASE_EXAMPLE to the compiled workshop example');
 const processes = [];
@@ -32,10 +32,35 @@ const launch = () => start(example, [fileURLToPath(new URL('../public/', import.
   { STUFFBASE_DEMO_SAVED: resolve(dir,'queries.sqlite'), TMPDIR:dir });
 try {
   let url = await launch();
+  if (process.env.WEBKIT_EXE) {
+    const safari = await webkit.launch({executablePath:process.env.WEBKIT_EXE});
+    try {
+      const phone = await safari.newPage({isMobile:true,hasTouch:true,viewport:{width:390,height:844}});
+      phone.setDefaultTimeout(12000);
+      await phone.goto(url.href);
+      await phone.locator('.record').nth(2).waitFor();
+      await phone.tap('#menu');
+      await phone.fill('#search','T-01');
+      await phone.press('#search','Enter');
+      await phone.getByText('共 1 条记录 · T-01',{exact:true}).waitFor();
+      const searched = phone.url();
+      await phone.tap('#menu');
+      await phone.locator('#search').selectText();
+      await phone.press('#search','Backspace');
+      assert.equal(await phone.inputValue('#search'),'');
+      assert.equal(phone.url(),searched);
+      await phone.fill('#search','草稿');
+      const field = await phone.locator('#search').boundingBox();
+      await phone.touchscreen.tap(field.x + field.width - 9,field.y + field.height/2);
+      await phone.locator('.record').nth(2).waitFor();
+      assert.ok(!phone.url().includes('search='));
+      console.log('PASS: WebKit native search cancellation vs keyboard edit');
+    } finally { await safari.close(); }
+  }
   for (const path of ['package.json','README.md','Cargo.toml','not-found.js'])
     assert.equal((await fetch(new URL(path,url), { headers: { connection: 'close' } })).status,404);
   browser = await chromium.launch({ executablePath: process.env.BROWSER_EXE, args: ['--disable-gpu'] });
-  const page = await browser.newPage({ viewport: {width:1280,height:850}, locale:'zh-CN' });
+  const page = await browser.newPage({ viewport: {width:1280,height:850}, locale:'zh-CN', colorScheme:'dark' });
   page.setDefaultTimeout(6000);
   const errors = [], routes = new Set();
   page.on('pageerror', e => errors.push(e.message));
@@ -53,6 +78,16 @@ try {
     ]);
     assert.equal(res.status(),200);
     return res.json();
+  };
+  const openTab = async (link, selector, click = {modifiers:['Control']}) => {
+    const source = link.page(), before = source.url();
+    const href = await link.evaluate(a => a.href);
+    const [tab] = await Promise.all([source.context().waitForEvent('page',{timeout:6000}), link.click(click)]);
+    await tab.locator(selector).first().waitFor({timeout:6000});
+    assert.equal(tab.url(), href);
+    assert.equal(source.url(), before);
+    await tab.close();
+    return href;
   };
   const choose = async name => {
     await page.click('#type');
@@ -74,10 +109,44 @@ try {
   await rows.nth(2).waitFor();
   assert.equal(await page.locator('.rail-link').count(),0);
   await page.locator('#save-query:enabled').waitFor();
-  assert.deepEqual(await page.locator('#rail > section').evaluateAll(sections => sections.map(s => s.id)),
+  assert.deepEqual(await page.locator('#rail > :is(details,section)').evaluateAll(sections => sections.map(s => s.id)),
     ['saved-section', 'filter-section', 'group-section']);
+  assert.ok(await page.isVisible('html.night #theme[aria-pressed=true]'));
+  await page.emulateMedia({colorScheme:'light'});
+  await page.locator('html:not(.night) #theme[aria-pressed=false]').waitFor();
   await shot('list');
   assert.deepEqual(await rows.allTextContents(),['Tool #1','Tool #2','Cabinet #3']);
+  // The draft is not the applied query. Backspace and IME cancellation only edit it.
+  const search = page.getByRole('searchbox',{name:'搜索资料'});
+  await page.keyboard.press('/');
+  assert.ok(await search.evaluate(input => input === document.activeElement));
+  await search.fill('T-01');
+  assert.equal((await untilQuery(() => search.press('Enter'))).total,1);
+  const searched = page.url();
+  await search.press('Control+a');
+  await search.press('Backspace');
+  const ime = await page.context().newCDPSession(page);
+  for (const text of ['草稿',''])
+    await ime.send('Input.imeSetComposition',{text,selectionStart:text.length,selectionEnd:text.length});
+  await ime.detach();
+  assert.equal(await search.inputValue(),'');
+  assert.equal(page.url(),searched);
+  const reset = page.getByRole('button',{name:'清空搜索'});
+  assert.equal((await untilQuery(() => reset.click())).total,3);
+  await untilQuery(() => page.goBack());
+  await search.fill('改写');
+  await search.press('Tab');
+  assert.ok(await reset.evaluate(button => button === document.activeElement));
+  assert.equal(page.url(),searched);
+  assert.equal((await untilQuery(() => search.press('Escape'))).total,3);
+  // A desktop flyout does not block another toolbar or sidebar action.
+  await page.click('#type');
+  assert.ok(await page.isVisible('#type-panel[open]:not(:modal)'));
+  await page.click('#filter');
+  assert.equal(await page.isVisible('#type-panel'),false);
+  assert.equal(await page.evaluate(()=>document.activeElement.id),'field-search');
+  await page.click('#filter');
+  assert.equal(await page.isVisible('#filter-panel'),false);
   identityOnly(await untilQuery(()=>page.click('#table')));
   await page.locator('.projection-table tbody tr').nth(2).waitFor();
   assert.equal(await page.locator('.projection-table thead th').count(),1);
@@ -168,7 +237,11 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('.bucket .schema-face').first().waitFor();
   await shot('groups');
-  const subset = await untilQuery(() => page.locator('.bucket').first().click());
+  const bucket = page.locator('a.bucket[href]').first();
+  const subsetUrl = await openTab(bucket, '.schema-row');
+  assert.deepEqual(JSON.parse(new URLSearchParams(new URL(subsetUrl).hash.slice(2)).get('filters')),groups.groups[0].filters);
+  const subset = await untilQuery(() => bucket.click());
+  assert.equal(page.url(),subsetUrl);
   assert.equal(subset.total,1);
   await page.setViewportSize({width:320,height:800});
   await rows.first().waitFor();
@@ -187,15 +260,16 @@ try {
   const incomingPreview = incoming.getByLabel('摘要字段');
   await incomingType.selectOption('Tool');
   await incoming.getByText('共 2 条').waitFor();
-  assert.equal(await incoming.locator('a').count(),2);
+  const refs = incoming.locator('a.entity-link');
+  assert.equal(await refs.count(),2);
   await untilQuery(() => incomingOrder.selectOption('desc:Asset.serial'));
   assert.equal(await incomingPreview.inputValue(),'');
   await incoming.getByText('共 2 条').waitFor();
-  assert.doesNotMatch(await incoming.locator('a').first().innerText(),/T-02/);
+  assert.doesNotMatch(await refs.first().innerText(),/T-02/);
   await untilQuery(() => incomingPreview.selectOption('Asset.serial'));
-  await incoming.locator('a').first().getByText('T-02').waitFor();
+  await refs.first().getByText('T-02').waitFor();
   await untilQuery(() => incomingPreview.selectOption('Asset.location.room'));
-  await incoming.locator('a').first().getByText('南区').waitFor();
+  await refs.first().getByText('南区').waitFor();
   await shot('incoming');
   assert.ok(new URLSearchParams(new URL(page.url()).hash.slice(2)).has('related'));
   const copy = await browser.newPage();
@@ -216,7 +290,10 @@ try {
   await page.reload();
   await incoming.getByText('共 2 条').waitFor();
   assert.equal(await incomingType.inputValue(),'Tool');
-  const owned = await untilQuery(() => incoming.getByText('查看全部').click());
+  const all = incoming.getByRole('link',{name:'查看全部'});
+  const ownedUrl = await openTab(all, '.record[data-id="2"]', {button:'middle'});
+  const owned = await untilQuery(() => all.click());
+  assert.equal(page.url(),ownedUrl);
   assert.deepEqual(owned.items.map(item=>item.type),['Tool','Tool']);
   identityOnly(owned);
   assert.deepEqual(owned.items.map(item=>item.id),[2,1]);
@@ -295,6 +372,8 @@ try {
   const savedHash = new URL(page.url()).hash;
   const query = new URLSearchParams(savedHash.slice(2));
   for (const key of ['type','layout','filters','select','sort','search']) assert.ok(query.has(key),key);
+  await page.press('details#saved-section > summary','Space');
+  assert.equal(await page.isVisible('#saved-list'),false);
   await page.click('#save-query');
   await page.fill('#saved-name','Tools by owner');
   await page.click('#saved-submit');
@@ -342,7 +421,20 @@ try {
   await page.fill('#saved-name','Grouped tools');
   await page.click('#saved-submit');
   await page.locator('#saved-list a[aria-current=page]').filter({hasText:'Grouped tools'}).waitFor();
-  await untilQuery(() => page.locator('.bucket').first().click());
+  // A malformed replay tree must not create a link to a broader query.
+  const groupedUrl = page.url();
+  await page.route('**/api/query', r => r.fulfill({json:{...grouped,
+    groups:[grouped.groups[0], {...grouped.groups[1], filters:[]}]}}), {times:1});
+  await untilQuery(() => page.click('#refresh'));
+  await page.locator('button.bucket').click();
+  assert.match(await page.innerText('#dimension'),/分组条件不完整/);
+  assert.equal(page.url(),groupedUrl);
+  const projectedUrl = await openTab(bucket, '.projection table tbody tr');
+  const projectedQuery = new URLSearchParams(new URL(projectedUrl).hash.slice(2));
+  for (const key of ['type','layout','select','sort','search']) assert.equal(projectedQuery.get(key),query.get(key));
+  assert.deepEqual(JSON.parse(projectedQuery.get('filters')), [...JSON.parse(query.get('filters')),...grouped.groups[0].filters]);
+  await untilQuery(() => bucket.click());
+  assert.equal(page.url(),projectedUrl);
   await page.locator('.projection table').waitFor();
   await page.setViewportSize({width:320,height:800});
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -464,6 +556,18 @@ try {
     assert.ok(Math.max(...centers)-Math.min(...centers)<1, `${selector}: ${centers}`);
   };
   const bounds = async () => assert.ok(await phone.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  const tabInside = async selector => {
+    const dialog = phone.locator(selector);
+    assert.ok(await dialog.evaluate(n=>n.matches(':modal')),selector);
+    const controls = dialog.locator('button:enabled:visible,input:enabled:visible,select:enabled:visible');
+    for (const key of ['Tab','Shift+Tab']) {
+      await (key==='Tab' ? controls.last() : controls.first()).focus();
+      await phone.keyboard.press(key);
+      // The browser chrome may take one stop between ends of a native modal.
+      if (await phone.evaluate(()=>document.activeElement===document.body)) await phone.keyboard.press(key);
+      assert.ok(await dialog.evaluate(n=>n.contains(document.activeElement)),`${selector} ${key}`);
+    }
+  };
   await phone.goto(url.href);
   await phone.locator('.record').first().waitFor();
   await phone.locator('#save-query:enabled').waitFor();
@@ -480,14 +584,30 @@ try {
   assert.equal((await phone.locator('#sidebar').boundingBox()).width,390);
   assert.ok(await phone.isVisible('#search'));
   assert.ok(await phone.isVisible('#saved-list a'));
-  await phone.tap('.saved-toggle');
+  await phone.tap('#saved-section summary');
   assert.equal(await phone.isVisible('#saved-list'),false);
-  await phone.tap('.saved-toggle');
+  await phone.tap('#saved-section summary');
   assert.equal(await phone.locator('.saved-size').textContent(),'1');
   await touchShot('query');
+  // A backdrop tap over the sidebar's own close control closes only the sheet.
+  const back = await phone.locator('#close-menu').boundingBox();
+  await phone.tap('#type');
+  await phone.touchscreen.tap(back.x+back.width/2,back.y+back.height/2);
+  assert.equal(await phone.isVisible('#type-panel'),false);
+  assert.ok(await phone.isVisible('#sidebar'));
+  for (const id of ['type','group']) {
+    await phone.tap('#'+id);
+    await tabInside(`#${id}-panel`);
+    if (id==='group') await phone.fill('#group-search','room');
+    await phone.keyboard.press('Escape');
+    assert.equal(await phone.evaluate(()=>document.activeElement.id),id);
+    assert.ok(await phone.isVisible('#sidebar'));
+  }
   // Touch panels must not pop the keyboard before the user chooses to type.
   await phone.setViewportSize({width:320,height:640});
   await phone.tap('#theme');
+  await phone.emulateMedia({colorScheme:'dark'});
+  await phone.emulateMedia({colorScheme:'light'});
   await phone.tap('#filter');
   assert.equal(await phone.evaluate(()=>document.activeElement.tagName),'FORM');
   await phone.tap('#field-list [value="Asset.location.room"]');
@@ -497,26 +617,67 @@ try {
   assert.equal(await phone.locator('#filter-panel').evaluate(n=>n.scrollWidth<=n.clientWidth),true);
   await touchShot('choices');
   await phone.tap('#filter-panel .editor-head .icon-only');
+  assert.ok(await phone.isVisible('html.night #theme[aria-pressed=true]'));
+  if (serialField.ops.includes('suffixAny')) {
+    await phone.tap('#filter');
+    await phone.tap('#field-list [value="Asset.serial"]');
+    await phone.selectOption('#operator','suffixAny');
+    await phone.fill('#value','01,01');
+    await phone.press('#value','Enter');
+    await phone.locator('#filter-panel:modal #feedback').waitFor();
+    await phone.keyboard.press('Escape');
+  }
+  await phone.tap('#filter');
+  await phone.tap('#field-list [value="Asset.location.room"]');
+  await phone.locator('#choices .choice').first().tap();
+  await phone.locator('#chips .edit').waitFor();
+  assert.equal(await phone.isVisible('#filter-panel'),false);
+  await phone.tap('#unfilter');
   await phone.tap('#theme');
+  assert.ok(await phone.isVisible('html:not(.night) #theme[aria-pressed=false]'));
   await phone.setViewportSize({width:390,height:844});
   await phone.fill('#search','T-01');
   await phone.press('#search','Enter');
   await phone.getByText('共 1 条记录 · T-01',{exact:true}).waitFor();
   await phone.tap('#menu');
-  await phone.tap('#clear-search');
+  await phone.fill('#search','草稿');
+  const field = await phone.locator('#search').boundingBox();
+  await phone.touchscreen.tap(field.x + field.width - 9, field.y + field.height / 2);
   await phone.locator('.record').nth(2).waitFor();
+  assert.equal(await phone.inputValue('#search'),'');
   await phone.tap('#more-actions');
   await phone.locator('#view-actions').getByText('排序').waitFor();
   await touchShot('actions');
+  await tabInside('#actions-dialog');
+  await phone.keyboard.press('Home');
+  assert.equal(await phone.evaluate(()=>document.activeElement.id),'select');
+  await phone.keyboard.press('ArrowDown');
+  assert.equal(await phone.evaluate(()=>document.activeElement.id),'sort');
   await phone.touchscreen.tap(45,92);
   assert.equal(await phone.isVisible('#view-actions'),false);
   assert.equal(await phone.isVisible('#reader'),false);
+  await phone.press('#more-actions','Enter');
+  await phone.keyboard.press('Escape');
+  assert.equal(await phone.evaluate(()=>document.activeElement.id),'more-actions');
+  await phone.tap('#more-actions');
+  await phone.tap('#select');
+  await tabInside('#select-panel');
+  await phone.keyboard.press('Escape');
+  assert.equal(await phone.evaluate(()=>document.activeElement.id),'more-actions');
   await phone.tap('#more-actions');
   await phone.tap('#sort');
   assert.ok((await phone.locator('#sort-add').boundingBox()).height>=44);
+  await tabInside('#sort-panel');
   await phone.touchscreen.tap(45,92);
   assert.equal(await phone.isVisible('#sort-panel'),false);
   assert.equal(await phone.isVisible('#reader'),false);
+  await phone.tap('#more-actions');
+  await phone.setViewportSize({width:861,height:844});
+  await phone.locator('#topbar > #view-actions').waitFor();
+  await phone.tap('#sort');
+  assert.ok(await phone.isVisible('#sort-panel[open]:not(:modal)'));
+  await phone.setViewportSize({width:390,height:844});
+  await phone.locator('#sort-panel').waitFor({state:'hidden'});
   const leading = await phone.locator('#menu').boundingBox();
   let gets = 0;
   phone.on('request',r=>{if(r.url().endsWith('/api/get')) gets++;});
@@ -572,14 +733,17 @@ try {
   await phone.locator('#detail article[data-id="1"]').waitFor();
   // Repeat the synthetic records to exercise real pagination UI and scroll
   // restoration without bloating the three-asset Rust demonstration model.
-  await phone.route('**/api/query',async r=>{
+  await phone.context().route('**/api/query',async r=>{
     const {offset,limit}=r.request().postDataJSON();
     const items=Array.from({length:Math.min(limit,87-offset)},(_,i)=>({...initial.items[0],id:i+offset+1}));
     return r.fulfill({json:{...initial,items,total:87,more:offset+limit<87}});
   });
   await phone.goto(url.href+'#?type=Asset');
-  await phone.locator('#paginator').getByRole('button',{name:'下一页'}).waitFor();
-  await aligned('#paginator > :is(button,span)');
+  const pager = phone.locator('#paginator');
+  const next = pager.getByRole('link',{name:'下一页'});
+  await next.waitFor();
+  assert.ok(await pager.getByRole('button',{name:'上一页'}).isDisabled());
+  await aligned('#paginator > :is(button,a,span)');
   await phone.route('**/api/get', r=>r.fulfill({json:[{...initial.items[0],id:25}]}));
   const deepRow=phone.locator('.record[data-id="25"]');
   await deepRow.evaluate(row=>row.scrollIntoView({block:'center'}));
@@ -591,16 +755,29 @@ try {
   await phone.waitForFunction(y=>Math.abs(document.querySelector('.record[data-id="25"]')?.getBoundingClientRect().y-y)<2,rankY);
   await phone.tap('#menu');
   await phone.tap('#filter');
+  await tabInside('#filter-panel');
   await phone.keyboard.press('Escape');
+  assert.equal(await phone.isVisible('#filter-panel'),false);
+  assert.equal(await phone.evaluate(()=>document.activeElement.id),'filter');
   assert.ok(await phone.isVisible('#sidebar'));
   await phone.keyboard.press('Escape');
   assert.ok(!(await phone.isVisible('#sidebar')));
   await phone.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
   await touchShot('pages');
-  await phone.locator('#paginator').getByRole('button',{name:'下一页'}).tap();
+  const firstUrl = phone.url();
+  const secondUrl = await openTab(next, '.record[data-id="41"]');
+  await next.tap();
   await phone.locator('.record[data-id="41"]').waitFor();
+  assert.equal(phone.url(),secondUrl);
   assert.ok(phone.url().includes('page=2'));
-  await aligned('#paginator > :is(button,span)');
+  assert.equal(await pager.getByRole('link',{name:'上一页'}).evaluate(a => a.href), firstUrl);
+  await aligned('#paginator > :is(button,a,span)');
+  await next.tap();
+  await phone.locator('.record[data-id="81"]').waitFor();
+  assert.ok(await pager.getByRole('button',{name:'下一页'}).isDisabled());
+  await phone.goBack();
+  await phone.locator('.record[data-id="41"]').waitFor();
+  assert.equal(phone.url(),secondUrl);
   await phone.close();
   assert.deepEqual([...routes].sort(),['/api/get','/api/model','/api/query','/api/saved']);
   assert.deepEqual(errors,[]);

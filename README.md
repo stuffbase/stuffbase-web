@@ -4,6 +4,10 @@
 
 Serve the [public directory](public/) alongside three read-only endpoints. The browser discovers the available types, fields, links and operations at runtime. You can filter, group, sort and open objects without writing a page for each type. Plain ES modules; no build step or runtime dependencies. The current interface is in Chinese.
 
+## Native first
+
+Use HTML for semantics and interaction, CSS for layout and preferences, and JavaScript for what the browser cannot express. Give destinations real links and actions real buttons. Leave history, focus, media loading and downloads to the browser when possible. The host still enforces access and integrity; the query engine still owns filtering, grouping and ordering. Document the constraint before adding a replacement for a platform feature. See the [review checklist](docs/views.md#原生优先).
+
 ## Run the workshop
 
 ```sh
@@ -64,7 +68,7 @@ createExplorer({
 });
 ```
 
-Fields are keyed by the declaring type, so one formatter works in every embedding. Register `types` to customize `face`, `card`, `list`, `detail` or `object`. Missing methods fall back to the parent and then the defaults. A face is also used inside group buttons: keep it non-interactive. Render untrusted values as text.
+Fields are keyed by the declaring type, so one formatter works in every embedding. Register `types` to customize `face`, `card`, `list`, `detail` or `object`. Missing methods fall back to the parent and then the defaults. A face is also used inside group links: keep it non-interactive. Render untrusted values as text.
 
 Pass `icons` to `createExplorer` to supply SVG path data by type. Each saved link uses `icons[item.query.class]` or a bookmark if no type icon was supplied. Renaming a query does not change its icon.
 

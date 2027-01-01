@@ -40,16 +40,9 @@ function replay({ query, layout, presentation }, model) {
 export function savedQueries({ model, el, button, icon, icons = {}, api, href, navigate, closeMenu, tell, getState, onMatch }) {
   if (model.savedQueries !== true) return { sync() {}, clear() {} };
   const section = $('saved-section'), star = $('save-query');
-  const head = el('div', 'rail-head'), list = el('ul');
-  const toggle = button('已保存的查询', () => {
-    list.hidden = !list.hidden;
-    toggle.setAttribute('aria-expanded',String(!list.hidden));
-  }, 'saved-toggle');
-  toggle.setAttribute('aria-expanded','true');
-  toggle.setAttribute('aria-controls','saved-list');
+  const head = el('summary', '', '已保存的查询'), list = el('ul');
   const size = el('span','saved-size');
-  toggle.append(size, icon('arrow'));
-  head.append(toggle);
+  head.append(size);
   list.id = 'saved-list';
   section.replaceChildren(head, list);
   section.hidden = false;
@@ -139,9 +132,8 @@ export function savedQueries({ model, el, button, icon, icons = {}, api, href, n
       entries = items.map(row);
       size.textContent = String(items.length);
       if (body?.action === 'save') {
-        list.hidden = false;
+        section.open = true;
         list.scrollTop = 0;
-        toggle.setAttribute('aria-expanded','true');
       }
       ready = true;
       dialog?.close();

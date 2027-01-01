@@ -63,7 +63,7 @@ export function projection(ctx) {
   return { columns, count };
 }
 
-// Group rows are themselves buttons. Nested values must remain inert text.
+// The whole row is a link. Nested values must remain inert text.
 function selectedText(record, selection, ctx) {
   const owner = { class:selection.class ?? record.type };
   const entries = Object.entries(selection.select);
@@ -123,9 +123,9 @@ function projectedCell(group, { field, entry, alias, index, title, count }, ctx)
 }
 
 export function bucketRow(group, plan, ctx, index, cover) {
-  const { el, button, numeral = numberText, icon } = ctx;
+  const { el, numeral = numberText, icon } = ctx;
   const row = el('li');
-  const pick = button('', () => ctx.open(group), 'bucket');
+  const pick = ctx.groupLink(group);
   const content = plan && ctx.presentation?.render(group,ctx,true);
   if (content) {
     pick.classList.add('view-group');
