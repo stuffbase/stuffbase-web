@@ -18,7 +18,7 @@ const event = { preventDefault() {} };
 
 // The public module has no browser/test dependencies. Exercise its injected
 // controls without loading the explorer or requiring a live saved-query file.
-function mount(t, api, modelOverride = model) {
+function mount(t, api, modelOverride = model, icons) {
   function el(tag, className, textContent) {
     return {
       tag, className, textContent, children: [], elements: [],
@@ -43,7 +43,7 @@ function mount(t, api, modelOverride = model) {
   let state;
   const visits = [], messages = [];
   const ui = savedQueries({ model: modelOverride, el, api, href: state => hashFor(state, modelOverride), getState: () => state,
-    icon: () => el('svg'), navigate: next => visits.push(next), closeMenu() {}, tell: text => messages.push(text),
+    icons, icon: name => el('svg', name), navigate: next => visits.push(next), closeMenu() {}, tell: text => messages.push(text),
     button: (text, onclick, cls) => Object.assign(el('button', cls, text), { onclick }) });
   return { get, star, section, visits, messages, clear: ui.clear,
     sync(next, reading) { state = next; ui.sync(state, reading); },
@@ -60,6 +60,16 @@ test('requires explicit server capability, including before touching the DOM', (
   }
 });
 
+test('saved links keep the label first and use only application icons keyed by query class', async t => {
+  const schema = { ...model, classes: [...model.classes, { name: 'Other', fields: [] }] };
+  const items = [saved, { ...saved, id: 'two', name: 'Renamed' },
+    { ...saved, id: 'three', name: 'Note', query: { class: 'Other' } }];
+  const ui = mount(t, async () => ({ items }), schema, { Note: 'M1 2h3' });
+  await tick();
+  assert.deepEqual(ui.links().map(link => link.children.map(n => n.textContent ?? n.className)),
+    [[saved.name, 'Note'], ['Renamed', 'Note'], ['Note', 'bookmark']]);
+});
+
 test('full link, defaults, ordered nested columns and exact query match, never a detail', async t => {
   const select = { title: 'title', by: { field: 'author', select: { a: 'title', b: 'author' } } };
   const query = { ...base, offset: pageSize, search: '书', select,
@@ -71,6 +81,7 @@ test('full link, defaults, ordered nested columns and exact query match, never a
   const [first, second] = ui.links();
   assert.equal(first['aria-current'], 'page');
   assert.equal(first.children[0].textContent, saved.name);
+  assert.equal(first.children[1].className, 'bookmark');
   assert.equal(second.href, hashFor(state, model));
   second.onclick({ ctrlKey: true });
   assert.deepEqual(ui.visits, []);
@@ -89,6 +100,35 @@ test('full link, defaults, ordered nested columns and exact query match, never a
   ui.sync(state, true);
   assert.equal(ui.star.hidden, true);
   assert.equal(second['aria-current'], 'location');
+});
+
+test('suffixAny saves the exact string; stale or malformed saved filters stay unlinked', async t => {
+  const schema = { ...model, classes: [{ name: 'Note', fields: [
+    { key: 'title', kind: 'Token', ops: ['eq', 'suffixAny'] }, ...model.classes[0].fields.slice(1),
+  ] }] };
+  const filter = { field: 'title', op: 'suffixAny', value: '.abc,.ABC' };
+  const state = { ...base, filters: [filter] };
+  const invalid = { ...saved, query: { ...base, filters: [{ ...filter, value: '.abc,.abc' }] } };
+  let request;
+  const ui = mount(t, async (_, body) => {
+    if (!body) return { items: [invalid] };
+    request = body;
+    return { items: [invalid, { ...body, id: 'two' }] };
+  }, schema);
+  ui.sync(state);
+  await tick();
+  assert.equal(ui.links().length, 0);
+  ui.star.onclick();
+  await ui.submit();
+  assert.deepEqual(request.query, { ...state, select: {} });
+  assert.equal(ui.links().length, 1);
+  assert.equal(ui.links()[0]['aria-current'], 'page');
+  ui.links()[0].onclick(event);
+  assert.deepEqual(ui.visits[0].filters, [filter]);
+  const old = mount(t, async () => ({ items: [{ ...saved, query: request.query }] }));
+  await tick();
+  assert.equal(old.links().length, 0);
+  assert.equal(old.get('saved-list').children.length, 1);
 });
 
 test('invalid entries stay manageable but cannot navigate or match a default query', async t => {

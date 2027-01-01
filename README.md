@@ -29,9 +29,11 @@ On phones the list opens first. The left button opens a full-screen query pane w
 
 Choose a type in **筛选 → 类型**. In **字段** (display fields), select scalars, link IDs or counts, or expand a link in either direction to pick related fields. **路径** follows a single link without returning the object. The table view offers clickable sort headers and value filters. Switching type removes incompatible paths; if no chosen fields survive, only identity remains. Use browser Back to undo a drill. A shared URL that no longer validates fails rather than silently dropping filters.
 
+**Match any suffix.** On a `Text` or `Token` field whose model `ops` includes `suffixAny`, choose **后缀为任一** and enter e.g. `.abc,.xyz`. The filter uses `op: "suffixAny"` and a single `value` string (no `end`). Separate 1–16 distinct, nonempty literal suffixes with ASCII commas. Each suffix is case-sensitive, at most 128 UTF-8 bytes, with no control characters or leading/trailing whitespace. Wildcards have no special meaning. `Token` still defaults to `eq` with suggestions where available. On older models the operation is unavailable; URLs and saved queries requiring it cannot run.
+
 ![Saved query with a nested table](docs/saved.png)
 
-When the server advertises `savedQueries`, the title star saves the query to the host's [separate query store](https://github.com/stuffbase/stuffbase/blob/main/docs/saved.md). Select a name in the left rail to run it again. Changes are not autosaved. A filled star manages the existing query. Search, filters, groups, ordered nested selection, sorting, page and layout are encoded in the URL fragment regardless of whether the query is saved. Never share a link containing sensitive values with an untrusted recipient.
+When the server advertises `savedQueries`, the title star saves the query to the host's [separate query store](https://github.com/stuffbase/stuffbase/blob/main/docs/saved.md). The sidebar's **已保存的查询** list comes only from `/api/saved`. Select a name to run that query again. Changes are not autosaved. A filled star manages the existing query. Without this capability the list and star stay hidden. Search, filters, groups, ordered nested selection, sorting, page and layout are encoded in the URL fragment regardless of whether the query is saved. Never share a link containing sensitive values with an untrusted recipient.
 
 ## Follow incoming links
 
@@ -63,6 +65,8 @@ createExplorer({
 ```
 
 Fields are keyed by the declaring type, so one formatter works in every embedding. Register `types` to customize `face`, `card`, `list`, `detail` or `object`. Missing methods fall back to the parent and then the defaults. A face is also used inside group buttons: keep it non-interactive. Render untrusted values as text.
+
+Pass `icons` to `createExplorer` to supply SVG path data by type. Each saved link uses `icons[item.query.class]` or a bookmark if no type icon was supplied. Renaming a query does not change its icon.
 
 ## Test
 

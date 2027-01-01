@@ -59,7 +59,9 @@ try {
     await page.click(`#tree .pick[data-class="${name}"]`);
   };
   const rows = page.locator('.schema-row');
+  const modelResponse = page.waitForResponse(r => r.url().endsWith('/api/model'));
   const initial = await untilQuery(() => page.goto(url.href));
+  const originalModel = await (await modelResponse).json();
   assert.equal(initial.total,3);
   const identityOnly = response => {
     assert.equal(response.cards,undefined);
@@ -72,6 +74,8 @@ try {
   await rows.nth(2).waitFor();
   assert.equal(await page.locator('.rail-link').count(),0);
   await page.locator('#save-query:enabled').waitFor();
+  assert.deepEqual(await page.locator('#rail > section').evaluateAll(sections => sections.map(s => s.id)),
+    ['saved-section', 'filter-section', 'group-section']);
   await shot('list');
   assert.deepEqual(await rows.allTextContents(),['Tool #1','Tool #2','Cabinet #3']);
   identityOnly(await untilQuery(()=>page.click('#table')));
@@ -80,6 +84,39 @@ try {
   assert.ok(!new URLSearchParams(new URL(page.url()).hash.slice(2)).has('select'));
   identityOnly(await untilQuery(()=>page.click('#list')));
   await untilQuery(() => choose('Tool'));
+  const serialField = originalModel.classes.find(c => c.name === 'Tool').fields.find(f => f.key === 'Asset.serial');
+  await page.click('#filter');
+  await page.click('#field-list [value="Asset.serial"]');
+  assert.equal(await page.inputValue('#operator'), 'eq');
+  assert.ok(await page.isVisible('#choice-panel'));
+  const suffixOption = page.locator('#operator option[value="suffixAny"]');
+  if (serialField.ops.includes('suffixAny')) {
+    assert.equal(await suffixOption.textContent(), '后缀为任一');
+    await page.selectOption('#operator', 'suffixAny');
+    assert.equal(await page.getAttribute('#value', 'placeholder'), '.abc,.xyz');
+    assert.equal(await page.isVisible('#choice-panel'), false);
+    await page.fill('#value', '01,01');
+    await page.click('#apply-filter');
+    assert.ok(await page.isVisible('#filter-panel'));
+    assert.match(await page.textContent('#feedback'), /不重复/);
+    await page.fill('#value', '01,03');
+    const first = await untilQuery(() => page.click('#apply-filter'));
+    assert.deepEqual(first.items.map(row => row.id), [1]);
+    await page.click('#chips .edit');
+    assert.equal(await page.inputValue('#operator'), 'suffixAny');
+    assert.equal(await page.inputValue('#value'), '01,03');
+    await page.fill('#value', '02,03');
+    const second = await untilQuery(() => page.click('#apply-filter'));
+    assert.deepEqual(second.items.map(row => row.id), [2]);
+    const params = new URLSearchParams(new URL(page.url()).hash.slice(2));
+    assert.deepEqual(JSON.parse(params.get('filters')), [{ field:'Asset.serial', op:'suffixAny', value:'02,03' }]);
+    assert.deepEqual((await untilQuery(() => page.reload())).items, second.items);
+    assert.deepEqual((await untilQuery(() => page.goBack())).items, first.items);
+    await untilQuery(() => page.click('#unfilter'));
+  } else {
+    assert.equal(await suffixOption.count(), 0);
+    await page.keyboard.press('Escape');
+  }
   await page.locator('.record[data-id="2"] .record-open').click();
   await page.locator('article.schema-detail[data-id="2"]').waitFor();
   const details = page.locator('#detail');
@@ -392,11 +429,13 @@ try {
   await untilQuery(()=>page.click('#flat'));
   assert.equal(new URLSearchParams(new URL(page.url()).hash.slice(2)).has('group'),false);
   const legacy = await browser.newPage();
-  const originalModel = await (await fetch(new URL('/api/model',url))).json();
   delete originalModel.savedQueries;
   delete originalModel.select;
   delete originalModel.groupProjection;
-  for (const type of originalModel.classes) type.fields = type.fields.filter(f => !f.reverse);
+  for (const type of originalModel.classes) {
+    type.fields = type.fields.filter(f => !f.reverse);
+    for (const field of type.fields) field.ops = field.ops.filter(op => op !== 'suffixAny');
+  }
   await legacy.route('**/api/model', r => r.fulfill({json:originalModel}));
   const paths = [];
   legacy.on('request',r => paths.push(new URL(r.url()).pathname));
@@ -404,6 +443,10 @@ try {
   await legacy.locator('.schema-row').first().waitFor({timeout:6000});
   assert.equal(await legacy.locator('#table:visible,#save-query:visible,#select:visible').count(),0);
   assert.ok(!paths.includes('/api/saved'));
+  await legacy.click('#filter');
+  await legacy.click('#field-list [value="Asset.serial"]');
+  assert.equal(await legacy.inputValue('#operator'), 'eq');
+  assert.equal(await legacy.locator('#operator option[value="suffixAny"]').count(), 0);
   await legacy.close();
   // A handset opens directly on the feed. Exercise actual touch coordinates,
   // including whitespace far from the record title and nested controls.

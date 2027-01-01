@@ -92,7 +92,7 @@ function qualify(parent, field) {
   const scopes = [...(parent?.scopes ?? []), ...local.map(key => prefix + key)];
   const many = scopes.length > 0;
   const nullable = field.nullable || (!collection && !!parent?.nullable);
-  const ops = [...field.ops];
+  const ops = field.ops.filter(op => op !== 'suffixAny' || field.kind === 'Text' || field.kind === 'Token');
   if (parent && (many || nullable)) {
     for (const op of ['present', 'missing']) if (!ops.includes(op)) ops.push(op);
   }
@@ -365,6 +365,15 @@ export function validGroupSelect(state, model) {
 const presence = (op) => op === 'missing' || op === 'present';
 const samePath = (a, b) => a.length === b.length && a.every((x, i) => x === b[i]);
 
+// Literals must survive editing, sharing and saving exactly as entered.
+export function validSuffixes(value) {
+  if (typeof value !== 'string') return false;
+  const parts = value.split(',', 17);
+  return parts.length <= 16 && new Set(parts).size === parts.length && parts.every(part =>
+    part.length > 0 && !/[\p{Cc}\p{Cs}]|^\p{White_Space}|\p{White_Space}$/u.test(part) &&
+    utf8.encode(part).length <= 128);
+}
+
 function validDateTime(text) {
   const clock = /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)?$/;
   if (clock.test(text)) return true;
@@ -419,7 +428,7 @@ function validFilters(state, filters, model, strict = false) {
       Object.keys(node).every((k) => ['field', 'op', 'value', 'end'].includes(k)) &&
       (presence(node.op) ? !('value' in node) : typeof node.value === 'string') &&
       (node.op === 'range' ? typeof node.end === 'string' : !('end' in node)) &&
-      (!strict || validArguments(field, node))
+      (node.op === 'suffixAny' ? validSuffixes(node.value) : !strict || validArguments(field, node))
     );
   }
   return Array.isArray(filters) && filters.every((node) => valid(node, []));

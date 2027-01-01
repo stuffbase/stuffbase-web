@@ -7,17 +7,13 @@
 .brand-mark svg { width:22px; height:22px; stroke-width:1.8; }
 #sidebar .brand img { width:28px; height:28px; }
 #rail { flex:1; overflow:auto; overscroll-behavior:contain; padding:var(--sm) 16px 24px; }
-#view-links:not(:has(.rail-link)) { display:none; }
-#view-links .rail-head { padding:4px 10px 7px; }
 #saved-section { margin-top:14px; }
-#rail :is(#main-links,#presets) a + a { margin-top:2px; }
 #rail nav { overflow:visible; padding:0; }
 #rail a.rail-link { display:flex; align-items:center; gap:11px; color:var(--ink); font-size:var(--body); font-weight:500; text-decoration:none; border-radius:9px; padding:6px 11px; margin:0; min-height:var(--control); }
 #rail a.rail-link:hover { background:var(--tint); }
 #rail a.rail-link[aria-current] { color:var(--accent); background:var(--tint); font-weight:600; }
 .rail-link svg { width:18px; height:18px; color:var(--muted); }
 .rail-link[aria-current] svg { color:var(--accent); }
-.rail-link small { margin-left:auto; font-weight:500; font-variant-numeric:tabular-nums; color:var(--muted); }
 .rail-link span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 /* Left-rail Filter & Group composition sections */
 .rail-section { margin-top:18px; padding-top:12px; border-top:1px solid var(--line); }

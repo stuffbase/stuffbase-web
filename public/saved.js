@@ -37,7 +37,7 @@ function replay({ query, layout, presentation }, model) {
   } catch { /* Keep the entry manageable even after a schema change. */ }
 }
 
-export function savedQueries({ model, el, button, icon, api, href, navigate, closeMenu, tell, getState, onMatch }) {
+export function savedQueries({ model, el, button, icon, icons = {}, api, href, navigate, closeMenu, tell, getState, onMatch }) {
   if (model.savedQueries !== true) return { sync() {}, clear() {} };
   const section = $('saved-section'), star = $('save-query');
   const head = el('div', 'rail-head'), list = el('ul');
@@ -93,7 +93,8 @@ export function savedQueries({ model, el, button, icon, api, href, navigate, clo
       link = el('a', 'rail-link');
       link.href = href(state);
       link.title = item.name;
-      link.append(el('span', '', item.name),icon('bookmark'));
+      const type = item.query.class;
+      link.append(el('span', '', item.name), icon(Object.hasOwn(icons, type) && icons[type] ? type : 'bookmark'));
       link.onclick = event => {
         if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
         event.preventDefault();

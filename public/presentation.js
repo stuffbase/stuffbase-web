@@ -95,8 +95,8 @@ export function createPresentation(model, plugins = []) {
     ? groupFields({ class:scope.type, groups:scope.group }, model).find(f => f.key === key)
     : resolveField({ class:scope.type }, key, model);
 
-  // Only invoked by an explicit user choice (or creation of a preset). Never
-  // compile on URL replay, list/grid switches or rendering a returned row.
+  // Only compile on an explicit user choice, never on URL replay, list/grid
+  // switches or rendering a returned row.
   function compile(id, scope, existing = {}, { implicit = false } = {}) {
     const select = structuredClone(existing);
     const stack = new Set();

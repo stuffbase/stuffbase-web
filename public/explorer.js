@@ -17,6 +17,7 @@ import {
   fieldsAt,
   resolveField,
   filterCount,
+  validSuffixes,
   memberContexts,
   removeFilter,
   sortKeys,
@@ -66,6 +67,7 @@ export function createExplorer(options = {}) {
     eq: '等于',
     contains: '包含',
     prefix: '开头是',
+    suffixAny: '后缀为任一',
     gte: '大于等于',
     lte: '小于等于',
     range: '介于',
@@ -281,14 +283,13 @@ export function createExplorer(options = {}) {
       views = (options.views ?? createViews()).bindModel(model);
       presentation = createPresentation(model,options.renderers);
       page = options.page?.({ model, el, icon, button, api, navigate, deny, remember, enterPage });
-      workspace = (options.navigation ?? navigation)({ model, el, icon, names, navigate, closeMenu, home, initial, presentation,
-        href: (s) => routeHash(s,null,model), getState: () => state });
+      workspace = navigation({ model, names, navigate, closeMenu, home, getState: () => state });
       $('table').hidden = $('select').hidden = !model.select;
-      savedQueriesUI = savedQueries({ model, el, button, icon, api, navigate, closeMenu,
+      savedQueriesUI = savedQueries({ model, el, button, icon, icons: options.icons, api, navigate, closeMenu,
         onMatch(name) {
           if (!state || route || page?.active || denied) return;
           const type = names[state.class] || state.class;
-          $('heading').textContent = name || workspace.titleFor?.(state) || type;
+          $('heading').textContent = name || type;
           $('query-class').hidden = !name || name === type;
           $('query-class').textContent = type;
           document.title = `${brand} · ${$('heading').textContent}`;
@@ -557,7 +558,7 @@ export function createExplorer(options = {}) {
     if (changed || fromHistory) showClass(selected());
     if (route) chips();
     const saved = fromHistory ? history.state : null;
-    workspace.sync(state, !!route);
+    workspace.sync(state);
     if (!route) savedQueriesUI.sync(state,false);
     const resume = !item && fromHistory && feed?.cursorId && feed.hash === routeHash(state,null,model) ? feed : null;
     const resumeId = resume?.cursorId;
@@ -940,8 +941,6 @@ export function createExplorer(options = {}) {
         const { filter:f } = edit;
         filterFields(parentPath(f.field), f.field);
         showCondition();
-        $('operator').value = f.op;
-        configureOperator();
         chosenValue = f.value;
         $('value').value = f.value ?? '';
         $('end').value = f.end ?? '';
@@ -1014,17 +1013,13 @@ export function createExplorer(options = {}) {
     const units = options.units?.(f) || {};
     $('unit').replaceChildren(...Object.keys(units).map(name => new Option(name, name)));
     $('operator').replaceChildren(...f.ops.map((op) => new Option(operators[op] || op, op)));
-    if (f.ops.includes('prefix')) $('operator').value = 'prefix';
+    if (editing) $('operator').value = editing.filter.op;
+    else if (f.kind === 'Token' && f.ops.includes('eq')) $('operator').value = 'eq';
+    else if (f.ops.includes('prefix')) $('operator').value = 'prefix';
     chosenValue = undefined;
     $('bool').value = 'true';
     for (const id of ['value', 'end']) {
       $(id).value = '';
-      $(id).placeholder =
-        {
-          DateTime: '如 2024-03',
-          Link: '对象 ID',
-          UInt: '非负整数',
-        }[f.kind] || '输入条件值';
       $(id).inputMode = ['UInt', 'Link'].includes(f.kind) ? 'numeric' : 'text';
     }
     configureOperator();
@@ -1037,14 +1032,17 @@ export function createExplorer(options = {}) {
     $('bool-row').hidden = !needsValue || kind !== 'Bool';
     $('bool').disabled = $('bool-row').hidden;
     $('value-row').hidden = !needsValue || kind === 'Bool';
-    $('value-label').textContent = choices && op === 'eq' ? '精确值' : op === 'range' ? '下限' : '值';
-    $('unit-row').hidden = !needsValue || !$('unit').options.length;
+    $('value-label').textContent = op === 'suffixAny' ? '后缀（半角逗号分隔，区分大小写）'
+      : choices && op === 'eq' ? '精确值' : op === 'range' ? '下限' : '值';
+    $('unit-row').hidden = !needsValue || op === 'suffixAny' || !$('unit').options.length;
     $('value').disabled = $('value-row').hidden;
     $('end-row').hidden = op !== 'range';
     $('end').disabled = $('end-row').hidden;
     $('end').required = op === 'range';
     for (const id of ['value', 'end']) {
       const field = $(id);
+      field.placeholder = op === 'suffixAny' ? '.abc,.xyz'
+        : { DateTime: '如 2024-03', Link: '对象 ID', UInt: '非负整数' }[kind] || '输入条件值';
       const rule = { UInt: '[0-9]+', Link: '0*[1-9][0-9]*' }[kind];
       if (rule) field.pattern = rule;
       else field.removeAttribute('pattern');
@@ -1223,6 +1221,10 @@ export function createExplorer(options = {}) {
     if (!$('value-row').hidden) f.value = chosenValue ?? $('value').value;
     if (!$('bool-row').hidden) f.value = $('bool').value;
     if (f.op === 'range') f.end = $('end').value;
+    if (f.op === 'suffixAny' && !validSuffixes(f.value)) {
+      $('value').focus();
+      return workspace.tell('请用半角逗号分隔 1–16 个不重复的非空后缀，每项最多 128 字节（UTF-8），不能有控制字符或首尾空白。');
+    }
     if (!$('unit-row').hidden) {
       const scale = BigInt(options.units(currentField())[$('unit').value]);
       for (const key of ['value', 'end']) if (f[key] != null) f[key] = String(BigInt(f[key]) * scale);

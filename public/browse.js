@@ -105,6 +105,7 @@ export function withToken(target, value, model, memberData) {
       const v = memberData[leaf.field.split('.').at(-1)];
       if (leaf.op === 'eq') return v === leaf.value;
       if (leaf.op === 'contains') return v?.includes(leaf.value);
+      if (leaf.op === 'suffixAny') return typeof v === 'string' && leaf.value.split(',').some(s => v.endsWith(s));
       if (leaf.op === 'present') return v != null;
       return leaf.op === 'missing' && v == null;
     }));

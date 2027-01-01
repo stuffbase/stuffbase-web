@@ -91,7 +91,7 @@ export function description(field, filter, views) {
   if (value == null) return '';
   if (value === '') return '空串';
   const raw = String(value);
-  if (op === 'prefix') return raw;
+  if (op === 'prefix' || op === 'suffixAny') return raw;
   const formatted = views?.format(field, filter);
   if (formatted != null) return formatted;
   switch (field?.kind) {

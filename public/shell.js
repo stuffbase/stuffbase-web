@@ -21,11 +21,6 @@ export function mountShell(brand, icon) {
             <kbd aria-hidden="true">/</kbd>
             <button type="button" id="clear-search" class="icon-only" aria-label="清空搜索" hidden></button>
           </form>
-          <section id="view-links" aria-label="快捷视图">
-            <div class="rail-head"><span class="rail-label">快捷视图</span></div>
-            <div id="main-links"></div>
-            <div id="presets"></div>
-          </section>
           <section id="saved-section" hidden aria-label="已保存的查询"></section>
           <section id="filter-section" class="rail-section" aria-label="筛选">
             <div class="rail-head">

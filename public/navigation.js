@@ -1,11 +1,6 @@
 const $ = (id) => document.getElementById(id);
 
-// One class picker, not a parallel list of destinations. Hosts may opt into
-// presets; the default rail is entirely query-based.
-export function navigation(ctx, entries, matches, title) {
-  const { model, el, icon, names, navigate, getState, href, closeMenu, home, initial } = ctx;
-  entries ??= [];
-  matches ??= (s, preset) => s.class === preset.class;
+export function navigation({ model, names, navigate, getState, closeMenu, home }) {
   let timer;
   function tell(text) {
     clearTimeout(timer);
@@ -22,20 +17,6 @@ export function navigation(ctx, entries, matches, title) {
     closeMenu();
     navigate(next);
   }
-
-  const links = entries.map(([id, title, glyph, next], index) => {
-    const link = el('a', 'rail-link');
-    link.id = id;
-    link.href = href(next);
-    link.append(icon(glyph), el('span', '', title));
-    link.onclick = (event) => {
-      if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-      event.preventDefault();
-      go({ ...next });
-    };
-    $(index ? 'presets' : 'main-links').append(link);
-    return { link, title, preset: next };
-  });
 
   $('search').maxLength = 2 * (model.browse?.maxSearch || 256);
   $('search-form').hidden = !model.browse;
@@ -60,23 +41,13 @@ export function navigation(ctx, entries, matches, title) {
     if (s && (s.layout || 'list') !== layout) go({ ...s, layout: layout === 'list' ? undefined : layout });
   };
 
-  function titleFor(s) {
-    const match = links.find(({ preset }) => matches(s, preset));
-    return match?.title || title?.(s) || names[s.class] || s.class;
-  }
-
-  function sync(s, reading) {
+  function sync(s) {
     $('search').value = s.search || '';
     $('search').placeholder = `在 ${names[s.class] || s.class} 中搜索`;
     $('clear-search').hidden = !s.search;
     for (const layout of ['list', 'grid', 'table'])
       $(layout).setAttribute('aria-pressed', String((s.layout || 'list') === layout));
-    for (const { link, preset } of links) {
-      if (matches(s, preset)) link.setAttribute('aria-current', 'page');
-      else link.removeAttribute('aria-current');
-    }
-    if (!reading) $('heading').textContent = titleFor(s);
   }
 
-  return { sync, clear, tell, titleFor };
+  return { sync, clear, tell };
 }
